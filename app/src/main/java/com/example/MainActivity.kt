@@ -296,6 +296,7 @@ fun ScrimHubApp(
                                     onOpenHostSheet = { vm.setHostSheetVisible(true) },
                                     onOpenTournaments = { vm.setTournamentsVisible(true) },
                                     onOpenCoinsArena = { vm.setCoinsArenaVisible(true) },
+                                    onOpenPlayerSearch = { vm.selectTab(MainTab.LEADERBOARD) },
                                     pitchCoins = state.pitchCoins,
                                     onTriggerPeakHourAlert = vm::triggerPeakHourNotification
                                 )
@@ -304,6 +305,15 @@ fun ScrimHubApp(
                                     currentUser = state.currentUser,
                                     entries = state.leaderboardEntries,
                                     regionOnly = state.leaderboardRegionOnly,
+                                    searchQuery = state.playerSearchQuery,
+                                    searchResults = state.playerSearchResults,
+                                    isSearchingPlayers = state.isSearchingPlayers,
+                                    searchError = state.playerSearchError,
+                                    onSearchQueryChange = vm::updatePlayerSearchQuery,
+                                    onClearSearch = vm::clearPlayerSearch,
+                                    onCopyCode = { code -> vm.showToast("Copied player code $code!") },
+                                    onChatPlayer = vm::openChatWithPlayer,
+                                    onChallengePlayer = vm::challengeDiscoveredPlayer,
                                     onToggleScope = vm::setLeaderboardScope,
                                     onOpenTournaments = { vm.setTournamentsVisible(true) }
                                 )
@@ -323,6 +333,7 @@ fun ScrimHubApp(
                                     onSyncCloud = { vm.syncProfileToCloud(silent = false) },
                                     onOpenPostMatchChat = vm::openPostMatchChat,
                                     onRematch = vm::startRematch,
+                                    onCopyPlayerCode = { code -> vm.showToast("Copied your player code $code!") },
                                     onResetDemo = vm::resetDemoData,
                                     onSignOut = onSignOut
                                 )

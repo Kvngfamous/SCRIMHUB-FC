@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.LocalFireDepartment
@@ -46,7 +47,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -92,6 +95,7 @@ fun ProfileScreen(
     onSyncCloud: () -> Unit,
     onOpenPostMatchChat: (H2HRecord) -> Unit,
     onRematch: (String) -> Unit,
+    onCopyPlayerCode: (String) -> Unit,
     onResetDemo: () -> Unit,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier
@@ -102,6 +106,7 @@ fun ProfileScreen(
         }
         return
     }
+    val clipboard = LocalClipboardManager.current
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -148,6 +153,38 @@ fun ProfileScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary
                             )
+                            Surface(
+                                onClick = {
+                                    clipboard.setText(AnnotatedString(player.playerCode))
+                                    onCopyPlayerCode(player.playerCode)
+                                },
+                                shape = RoundedCornerShape(7.dp),
+                                color = ElevatedSurface,
+                                border = BorderStroke(1.dp, CrispBorder),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("profile_player_code_chip")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Text(
+                                        text = "ID: ${player.playerCode}",
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp,
+                                        color = PitchGreen
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Filled.ContentCopy,
+                                        contentDescription = "Copy player code",
+                                        tint = PitchGreen,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                }
+                            }
                             if (player.isNewPlayer) {
                                 Row(
                                     modifier = Modifier

@@ -162,3 +162,49 @@ test("Owner can write and list synced_matches with optional AI scoreboard fields
     aliceDb.collection("users").doc(ALICE_UID).collection("tournaments").get()
   );
 });
+
+test("Public profiles: signed-in users can search by name/code; unauth denied; cross-user write denied", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = new Date(Date.now() - 3000);
+
+  const alicePublic = {
+    userId: ALICE_UID,
+    username: "KazeemFC",
+    usernameLower: "kazeemfc",
+    playerCode: "SHF-4K9M2A",
+    platform: "mobile",
+    region: "Abuja",
+    division: 2,
+    playstyle: "Quick Counter",
+    cleanRating: 97,
+    avgPingBars: 4.6,
+    reliabilityScore: 98,
+    wins: 18,
+    draws: 4,
+    losses: 7,
+    verifiedMatches: 29,
+    updatedAt: now,
+  };
+
+  await assertFails(unauthDb.collection("public_profiles").doc(ALICE_UID).get());
+  await assertFails(unauthDb.collection("public_profiles").get());
+
+  await assertSucceeds(aliceDb.collection("public_profiles").doc(ALICE_UID).set(alicePublic));
+  await assertFails(bobDb.collection("public_profiles").doc(ALICE_UID).set(alicePublic));
+  await assertFails(
+    aliceDb.collection("public_profiles").doc(ALICE_UID).set({ ...alicePublic, playerCode: "BAD" })
+  );
+
+  // Signed-in Bob can search Alice by playerCode and usernameLower prefix
+  await assertSucceeds(
+    bobDb.collection("public_profiles").where("playerCode", "==", "SHF-4K9M2A").get()
+  );
+  await assertSucceeds(
+    bobDb.collection("public_profiles")
+      .where("usernameLower", ">=", "kaz")
+      .where("usernameLower", "<=", "kaz\uf8ff")
+      .get()
+  );
+});

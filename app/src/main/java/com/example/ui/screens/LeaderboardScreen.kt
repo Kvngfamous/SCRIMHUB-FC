@@ -50,9 +50,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.LeaderboardEntry
 import com.example.model.PlayerProfile
+import com.example.model.PlayerSearchResult
 import com.example.ui.components.CleanRatingBadge
 import com.example.ui.components.DivisionBadge
 import com.example.ui.components.PlayerInitialAvatar
+import com.example.ui.components.PlayerSearchBar
+import com.example.ui.components.PlayerSearchEmptyState
+import com.example.ui.components.PlayerSearchResultCard
 import com.example.ui.theme.AmberGlow
 import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.CardSurface
@@ -75,6 +79,15 @@ fun LeaderboardScreen(
     currentUser: PlayerProfile?,
     entries: List<LeaderboardEntry>,
     regionOnly: Boolean,
+    searchQuery: String,
+    searchResults: List<PlayerSearchResult>,
+    isSearchingPlayers: Boolean,
+    searchError: String?,
+    onSearchQueryChange: (String) -> Unit,
+    onClearSearch: () -> Unit,
+    onCopyCode: (String) -> Unit,
+    onChatPlayer: (PlayerProfile) -> Unit,
+    onChallengePlayer: (PlayerProfile) -> Unit,
     onToggleScope: (Boolean) -> Unit,
     onOpenTournaments: () -> Unit,
     modifier: Modifier = Modifier
@@ -107,6 +120,56 @@ fun LeaderboardScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
+            }
+        }
+
+        // Player Search (Name or SHF-XXXXXX Code)
+        item {
+            PlayerSearchBar(
+                query = searchQuery,
+                isSearching = isSearchingPlayers,
+                myPlayerCode = currentUser?.playerCode,
+                onQueryChange = onSearchQueryChange,
+                onClear = onClearSearch,
+                onCopyMyCode = onCopyCode
+            )
+        }
+
+        if (searchQuery.trim().length >= 2) {
+            item {
+                Text(
+                    text = if (isSearchingPlayers) "SEARCHING PLAYERS…" else "SEARCH RESULTS (${searchResults.size})",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextMuted,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            if (searchResults.isEmpty()) {
+                item {
+                    PlayerSearchEmptyState(
+                        query = searchQuery.trim(),
+                        isSearching = isSearchingPlayers,
+                        errorNote = searchError
+                    )
+                }
+            } else {
+                if (searchError != null) {
+                    item {
+                        Text(
+                            text = searchError,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AmberWarning
+                        )
+                    }
+                }
+                items(searchResults, key = { "search_${it.profile.id}" }) { result ->
+                    PlayerSearchResultCard(
+                        result = result,
+                        onCopyCode = onCopyCode,
+                        onChat = onChatPlayer,
+                        onChallenge = onChallengePlayer
+                    )
+                }
             }
         }
 

@@ -30,6 +30,7 @@ import com.example.model.MatchResultClaim
 import com.example.model.MatchStatus
 import com.example.model.Platform
 import com.example.model.PlayerProfile
+import com.example.model.PlayerSearchResult
 import com.example.model.Playstyle
 import com.example.model.PlaystyleBreakdown
 import com.example.model.PostMatchChatTarget
@@ -46,6 +47,8 @@ import com.example.model.VirtualChallenge
 import com.example.model.WalletAuditResult
 import com.example.model.WalletTransaction
 import com.example.model.WalletTxType
+import com.example.model.generatePlayerCode
+import com.example.model.normalizePlayerCodeQuery
 import com.example.model.WeeklyLeaderboardRow
 import com.example.util.ScrimNotificationHelper
 import com.google.firebase.Firebase
@@ -129,6 +132,10 @@ data class ScrimHubUiState(
     val postMatchChatTarget: PostMatchChatTarget? = null,
     val postMatchChatMessages: List<MatchChatMessage> = emptyList(),
     val blockedOpponentIds: Set<String> = emptySet(),
+    val playerSearchQuery: String = "",
+    val playerSearchResults: List<PlayerSearchResult> = emptyList(),
+    val isSearchingPlayers: Boolean = false,
+    val playerSearchError: String? = null,
     val scanState: ScoreboardScanUiState = ScoreboardScanUiState.Idle,
     val cloudSyncStatus: String = "Local",
     val toast: ToastState? = null
@@ -145,6 +152,7 @@ class ScrimHubViewModel(application: Application) : AndroidViewModel(application
 
     private val _sessionState = MutableStateFlow(SessionLocalState())
     private var toastJob: Job? = null
+    private var playerSearchJob: Job? = null
 
     private data class SessionLocalState(
         val initialized: Boolean = false,
@@ -175,6 +183,10 @@ class ScrimHubViewModel(application: Application) : AndroidViewModel(application
         val postMatchChatTarget: PostMatchChatTarget? = null,
         val blockedOpponentIds: Set<String> = emptySet(),
         val lastChatSentAtMillis: Long = 0L,
+        val playerSearchQuery: String = "",
+        val cloudSearchResults: List<PlayerProfile> = emptyList(),
+        val isSearchingPlayers: Boolean = false,
+        val playerSearchError: String? = null,
         val tournaments: List<Tournament> = SeedData.seedTournaments(),
         val scanState: ScoreboardScanUiState = ScoreboardScanUiState.Idle,
         val cloudSyncStatus: String = "Local",
@@ -202,7 +214,41 @@ class ScrimHubViewModel(application: Application) : AndroidViewModel(application
         _sessionState
     ) { db, session ->
         val profileMap = db.profiles.associateBy { it.id }
-        val me = session.currentUserId?.let { profileMap[it] } ?: db.profiles.firstOrNull()
+        val rawMe = session.currentUserId?.let { profileMap[it] } ?: db.profiles.firstOrNull()
+        val authUid = Firebase.auth.currentUser?.uid
+        val me = if (rawMe != null && !authUid.isNullOrBlank()) {
+            rawMe.copy(playerCodeOverride = generatePlayerCode(authUid))
+        } else {
+            rawMe
+        }
+
+        val searchTrimmed = session.playerSearchQuery.trim()
+        val searchResults: List<PlayerSearchResult> = if (searchTrimmed.length < 2) {
+            emptyList()
+        } else {
+            val lowerQuery = searchTrimmed.lowercase()
+            val normalizedCode = normalizePlayerCodeQuery(searchTrimmed)
+            val compactQuery = searchTrimmed.uppercase().replace("-", "").replace(" ", "")
+            val byId = linkedMapOf<String, PlayerSearchResult>()
+
+            session.cloudSearchResults.forEach { cloudProfile ->
+                if (cloudProfile.id != authUid && cloudProfile.id != me?.id) {
+                    byId[cloudProfile.id] = PlayerSearchResult(cloudProfile, fromCloud = true)
+                }
+            }
+            db.profiles.forEach { localProfile ->
+                if (localProfile.id == me?.id) return@forEach
+                val compactCode = localProfile.playerCode.uppercase().replace("-", "")
+                val nameMatch = localProfile.username.lowercase().contains(lowerQuery)
+                val regionMatch = localProfile.region.lowercase().contains(lowerQuery)
+                val codeMatch = localProfile.playerCode.equals(normalizedCode, ignoreCase = true) ||
+                    compactCode.contains(compactQuery)
+                if ((nameMatch || regionMatch || codeMatch) && !byId.containsKey(localProfile.id)) {
+                    byId[localProfile.id] = PlayerSearchResult(localProfile, fromCloud = false)
+                }
+            }
+            byId.values.toList()
+        }
 
         val lobbyItems = db.lobbies.mapNotNull { lobby ->
             val host = profileMap[lobby.hostId] ?: return@mapNotNull null
@@ -344,6 +390,10 @@ class ScrimHubViewModel(application: Application) : AndroidViewModel(application
             postMatchChatTarget = session.postMatchChatTarget,
             postMatchChatMessages = session.postMatchChatTarget?.let { session.chatMessagesByMatch[it.matchId].orEmpty() }.orEmpty(),
             blockedOpponentIds = session.blockedOpponentIds,
+            playerSearchQuery = session.playerSearchQuery,
+            playerSearchResults = searchResults,
+            isSearchingPlayers = session.isSearchingPlayers,
+            playerSearchError = session.playerSearchError,
             scanState = session.scanState,
             cloudSyncStatus = session.cloudSyncStatus,
             toast = session.toast
@@ -1241,6 +1291,84 @@ class ScrimHubViewModel(application: Application) : AndroidViewModel(application
         )
         _sessionState.update { it.copy(postMatchChatTarget = target) }
         syncChatFromCloudIfSignedIn(matchId)
+    }
+
+    fun openChatWithPlayer(player: PlayerProfile) {
+        val matchId = "pm_${player.id}"
+        val target = PostMatchChatTarget(
+            matchId = matchId,
+            opponent = player,
+            lastMatchAt = System.currentTimeMillis(),
+            summaryText = "${player.divisionLabel} • ${player.region} • Code ${player.playerCode}"
+        )
+        _sessionState.update { it.copy(postMatchChatTarget = target) }
+        syncChatFromCloudIfSignedIn(matchId)
+    }
+
+    fun updatePlayerSearchQuery(query: String) {
+        val cleaned = query.take(30)
+        _sessionState.update {
+            it.copy(
+                playerSearchQuery = cleaned,
+                playerSearchError = null,
+                cloudSearchResults = if (cleaned.trim().length < 2) emptyList() else it.cloudSearchResults,
+                isSearchingPlayers = cleaned.trim().length >= 2 && Firebase.auth.currentUser != null
+            )
+        }
+        playerSearchJob?.cancel()
+        val trimmed = cleaned.trim()
+        if (trimmed.length < 2 || Firebase.auth.currentUser == null) {
+            return
+        }
+        playerSearchJob = viewModelScope.launch {
+            delay(300L)
+            firestoreSync.searchPublicPlayers(trimmed)
+                .onSuccess { results ->
+                    _sessionState.update {
+                        it.copy(
+                            cloudSearchResults = results,
+                            isSearchingPlayers = false,
+                            playerSearchError = null
+                        )
+                    }
+                }
+                .onFailure {
+                    _sessionState.update {
+                        it.copy(
+                            isSearchingPlayers = false,
+                            playerSearchError = "Showing local players (cloud directory unavailable)."
+                        )
+                    }
+                }
+        }
+    }
+
+    fun clearPlayerSearch() {
+        playerSearchJob?.cancel()
+        _sessionState.update {
+            it.copy(
+                playerSearchQuery = "",
+                cloudSearchResults = emptyList(),
+                isSearchingPlayers = false,
+                playerSearchError = null
+            )
+        }
+    }
+
+    fun challengeDiscoveredPlayer(player: PlayerProfile) {
+        val uid = _sessionState.value.currentUserId ?: return
+        viewModelScope.launch {
+            val match = repository.startRematch(uid, player.id)
+            if (match != null) {
+                _sessionState.update { it.copy(activeMatchId = match.id) }
+                ScrimNotificationHelper.notifyPlayerJoinedRoom(getApplication(), player.username, match.roomCode)
+                showToast("Scrim room created vs ${player.username}!")
+            } else {
+                // Cloud-only player not in local Room seed: open direct chat to share room code
+                openChatWithPlayer(player)
+                showToast("Opened chat with ${player.username} to share a room code!")
+            }
+        }
     }
 
     fun closePostMatchChat() {

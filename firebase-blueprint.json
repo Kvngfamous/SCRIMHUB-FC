@@ -75,6 +75,30 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "matchId", "senderId", "senderName", "text", "isPreset", "reported", "createdAt"]
+    },
+    "PublicProfileDoc": {
+      "title": "PublicProfileDoc",
+      "description": "Non-PII public player card indexed by username and shareable playerCode for player discovery.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "username": { "type": "string" },
+        "usernameLower": { "type": "string" },
+        "playerCode": { "type": "string" },
+        "platform": { "type": "string", "enum": ["mobile", "console", "pc"] },
+        "region": { "type": "string" },
+        "division": { "type": "integer" },
+        "playstyle": { "type": "string" },
+        "cleanRating": { "type": "integer" },
+        "avgPingBars": { "type": "number" },
+        "reliabilityScore": { "type": "integer" },
+        "wins": { "type": "integer" },
+        "draws": { "type": "integer" },
+        "losses": { "type": "integer" },
+        "verifiedMatches": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "username", "usernameLower", "playerCode", "platform", "region", "division", "playstyle", "cleanRating", "avgPingBars", "reliabilityScore", "wins", "draws", "losses", "verifiedMatches", "updatedAt"]
     }
   },
   "firestore": {
@@ -93,6 +117,10 @@
     "/users/{userId}/match_chats/{matchId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/MatchChatMessageDoc" },
       "description": "Per-match 1-on-1 pre-game and post-game chat messages."
+    },
+    "/public_profiles/{userId}": {
+      "schema": { "$ref": "#/entities/PublicProfileDoc" },
+      "description": "Authenticated-read public player directory for search by username or playerCode."
     }
   }
 }

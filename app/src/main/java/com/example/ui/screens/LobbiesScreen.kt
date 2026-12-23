@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Wifi
@@ -106,6 +107,7 @@ fun LobbiesScreen(
     onOpenHostSheet: () -> Unit,
     onOpenTournaments: () -> Unit,
     onOpenCoinsArena: () -> Unit,
+    onOpenPlayerSearch: () -> Unit,
     pitchCoins: Int,
     onTriggerPeakHourAlert: () -> Unit,
     modifier: Modifier = Modifier
@@ -138,6 +140,17 @@ fun LobbiesScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        IconButton(
+                            onClick = onOpenPlayerSearch,
+                            modifier = Modifier.testTag("lobbies_search_players_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Search,
+                                contentDescription = "Search players by name or code",
+                                tint = PitchGreen,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
                         IconButton(
                             onClick = {
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&

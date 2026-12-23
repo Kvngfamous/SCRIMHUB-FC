@@ -125,14 +125,49 @@ data class PlayerProfile(
     /** Hidden credibility weight (0.1..1.0). Dampened if negative tags on >70% of losses. */
     val raterTrustScore: Double = 1.0,
     val isOnline: Boolean = true,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val playerCodeOverride: String? = null
 ) {
     val totalDecidedMatches: Int get() = wins + draws + losses
     val winRatePercent: Int
         get() = if (totalDecidedMatches == 0) 0 else ((wins.toDouble() / totalDecidedMatches) * 100.0).roundToInt()
     val isNewPlayer: Boolean get() = verifiedMatches < 5
     val divisionLabel: String get() = "Div $division"
+    /** Deterministic shareable player lookup code (e.g., SHF-4K9M2A). */
+    val playerCode: String
+        get() = playerCodeOverride?.takeIf { it.isNotBlank() } ?: generatePlayerCode(id)
 }
+
+private const val PLAYER_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+fun generatePlayerCode(seedId: String): String {
+    val input = seedId.ifBlank { "scrimhub" }
+    var hash = 0x811C9DC5L
+    for (ch in input) {
+        hash = hash xor ch.code.toLong()
+        hash = (hash * 0x01000193L) and 0xFFFFFFFFL
+    }
+    val chars = CharArray(6) { idx ->
+        hash = ((hash * 1664525L) + 1013904223L + idx) and 0xFFFFFFFFL
+        val pos = ((hash ushr 8) % PLAYER_CODE_ALPHABET.length).toInt()
+        PLAYER_CODE_ALPHABET[pos]
+    }
+    return "SHF-${String(chars)}"
+}
+
+fun normalizePlayerCodeQuery(raw: String): String {
+    val cleaned = raw.trim().uppercase().replace(" ", "").replace("-", "")
+    return when {
+        cleaned.startsWith("SHF") && cleaned.length == 9 -> "SHF-${cleaned.substring(3)}"
+        cleaned.length == 6 && cleaned.all { it.isLetterOrDigit() } && cleaned.any { it.isDigit() } -> "SHF-$cleaned"
+        else -> raw.trim().uppercase()
+    }
+}
+
+data class PlayerSearchResult(
+    val profile: PlayerProfile,
+    val fromCloud: Boolean = false
+)
 
 /** Supabase table: `lobbies` */
 data class ScrimLobby(

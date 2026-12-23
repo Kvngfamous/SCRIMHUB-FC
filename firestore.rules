@@ -158,5 +158,44 @@ service cloud.firestore {
         allow delete: if isValidId(userId) && isValidId(matchId) && isValidId(messageId) && isOwner(userId);
       }
     }
+
+    function isValidPublicProfile(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.username is string && data.username.size() >= 1 && data.username.size() <= 30 &&
+        data.usernameLower is string && data.usernameLower.size() >= 1 && data.usernameLower.size() <= 30 &&
+        data.playerCode is string && data.playerCode.matches('^SHF-[A-Z0-9]{6}$') &&
+        data.platform is string && data.platform in ['mobile', 'console', 'pc'] &&
+        data.region is string && data.region.size() >= 1 && data.region.size() <= 40 &&
+        data.division is int && data.division >= 1 && data.division <= 10 &&
+        data.playstyle is string && data.playstyle.size() >= 1 && data.playstyle.size() <= 40 &&
+        data.cleanRating is int && data.cleanRating >= 0 && data.cleanRating <= 100 &&
+        data.avgPingBars is number && data.avgPingBars >= 1.0 && data.avgPingBars <= 5.0 &&
+        data.reliabilityScore is int && data.reliabilityScore >= 0 && data.reliabilityScore <= 100 &&
+        data.wins is int && data.wins >= 0 && data.wins <= 100000 &&
+        data.draws is int && data.draws >= 0 && data.draws <= 100000 &&
+        data.losses is int && data.losses >= 0 && data.losses <= 100000 &&
+        data.verifiedMatches is int && data.verifiedMatches >= 0 && data.verifiedMatches <= 300000 &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /public_profiles/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if isSignedIn();
+
+      allow create, update: if isValidId(userId) && isOwner(userId) &&
+        incoming().keys().hasAll([
+          'userId', 'username', 'usernameLower', 'playerCode', 'platform', 'region',
+          'division', 'playstyle', 'cleanRating', 'avgPingBars', 'reliabilityScore',
+          'wins', 'draws', 'losses', 'verifiedMatches', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'username', 'usernameLower', 'playerCode', 'platform', 'region',
+          'division', 'playstyle', 'cleanRating', 'avgPingBars', 'reliabilityScore',
+          'wins', 'draws', 'losses', 'verifiedMatches', 'updatedAt'
+        ]) &&
+        isValidPublicProfile(incoming(), userId);
+
+      allow delete: if isValidId(userId) && isOwner(userId);
+    }
   }
 }

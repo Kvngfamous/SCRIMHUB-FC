@@ -187,11 +187,91 @@ class FirestoreSyncRepository(private val db: FirebaseFirestore) {
                 )
                 docRef.set(createPayload).await()
             }
+            // Also publish non-PII public card so other signed-in players can find them by name or code.
+            val cleanName = profile.username.trim().take(30).ifBlank { "Player" }
+            val publicPayload = mapOf(
+                "userId" to uid,
+                "username" to cleanName,
+                "usernameLower" to cleanName.lowercase(),
+                "playerCode" to com.example.model.generatePlayerCode(uid),
+                "platform" to profile.platform.dbValue,
+                "region" to profile.region.take(40).ifBlank { "Abuja" },
+                "division" to profile.division.coerceIn(1, 10).toLong(),
+                "playstyle" to profile.playstyle.label.take(40),
+                "cleanRating" to profile.cleanRating.coerceIn(0, 100).toLong(),
+                "avgPingBars" to profile.avgPingBars.coerceIn(1.0, 5.0),
+                "reliabilityScore" to profile.reliabilityScore.coerceIn(0, 100).toLong(),
+                "wins" to profile.wins.coerceAtLeast(0).toLong(),
+                "draws" to profile.draws.coerceAtLeast(0).toLong(),
+                "losses" to profile.losses.coerceAtLeast(0).toLong(),
+                "verifiedMatches" to profile.verifiedMatches.coerceAtLeast(0).toLong(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            db.collection("public_profiles").document(uid).set(publicPayload).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun searchPublicPlayers(rawQuery: String): Result<List<PlayerProfile>> {
+        val trimmed = rawQuery.trim()
+        if (trimmed.length < 2) return Result.success(emptyList())
+        return try {
+            requireUserId()
+            val normalizedCode = com.example.model.normalizePlayerCodeQuery(trimmed)
+            val collection = db.collection("public_profiles")
+            val docs = linkedMapOf<String, DocumentSnapshot>()
+
+            // Exact code lookup (SHF-XXXXXX or bare 6 chars)
+            if (normalizedCode.matches(Regex("^SHF-[A-Z0-9]{6}$"))) {
+                val codeSnap = collection
+                    .whereEqualTo("playerCode", normalizedCode)
+                    .limit(10)
+                    .get()
+                    .await()
+                codeSnap.documents.forEach { docs[it.id] = it }
+            }
+
+            // Username prefix lookup (case-insensitive via usernameLower)
+            val lower = trimmed.lowercase().take(30)
+            val nameSnap = collection
+                .whereGreaterThanOrEqualTo("usernameLower", lower)
+                .whereLessThanOrEqualTo("usernameLower", lower + "\uf8ff")
+                .limit(20)
+                .get()
+                .await()
+            nameSnap.documents.forEach { docs[it.id] = it }
+
+            val results = docs.values.mapNotNull { doc ->
+                val userId = doc.getString("userId") ?: doc.id
+                val username = doc.getString("username") ?: return@mapNotNull null
+                PlayerProfile(
+                    id = userId,
+                    username = username,
+                    platform = com.example.model.Platform.fromDb(doc.getString("platform") ?: "mobile"),
+                    region = doc.getString("region") ?: "Abuja",
+                    division = (doc.get("division") as? Number)?.toInt()?.coerceIn(1, 10) ?: 5,
+                    playstyle = com.example.model.Playstyle.fromLabel(doc.getString("playstyle") ?: "Quick Counter"),
+                    cleanRating = (doc.get("cleanRating") as? Number)?.toInt()?.coerceIn(0, 100) ?: 95,
+                    avgPingBars = (doc.get("avgPingBars") as? Number)?.toDouble()?.coerceIn(1.0, 5.0) ?: 4.0,
+                    reliabilityScore = (doc.get("reliabilityScore") as? Number)?.toInt()?.coerceIn(0, 100) ?: 95,
+                    wins = (doc.get("wins") as? Number)?.toInt()?.coerceAtLeast(0) ?: 0,
+                    draws = (doc.get("draws") as? Number)?.toInt()?.coerceAtLeast(0) ?: 0,
+                    losses = (doc.get("losses") as? Number)?.toInt()?.coerceAtLeast(0) ?: 0,
+                    verifiedMatches = (doc.get("verifiedMatches") as? Number)?.toInt()?.coerceAtLeast(0) ?: 0,
+                    isOnline = true,
+                    playerCodeOverride = doc.getString("playerCode")
+                )
+            }
+            Result.success(results)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, "public_profiles")
             Result.failure(e)
         }
     }
