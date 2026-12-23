@@ -393,23 +393,33 @@ fun LobbiesScreen(
                                 modifier = Modifier.size(38.dp)
                             )
                             Text(
-                                text = "No matching scrims right now",
+                                text = if (hasActiveFilters) "No matching scrims right now" else "No live scrims right now",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = TextPrimary
                             )
                             Text(
-                                text = "Relax a filter or host your own verified room.",
+                                text = if (hasActiveFilters) {
+                                    "Relax a filter or host your own verified room."
+                                } else {
+                                    "Be the first to host a room — all active players will see it live."
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary
                             )
                             Button(
-                                onClick = onClearFilters,
+                                onClick = if (hasActiveFilters) onClearFilters else onOpenHostSheet,
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = ElevatedSurface,
-                                    contentColor = PitchGreen
-                                )
+                                    containerColor = if (hasActiveFilters) ElevatedSurface else PitchGreen,
+                                    contentColor = if (hasActiveFilters) PitchGreen else OnPitchGreen
+                                ),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag(if (hasActiveFilters) "empty_clear_filters_button" else "empty_host_scrim_button")
                             ) {
-                                Text("Show All Lobbies")
+                                Text(
+                                    text = if (hasActiveFilters) "Show All Lobbies" else "Host a Scrim",
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
                         }
                     }

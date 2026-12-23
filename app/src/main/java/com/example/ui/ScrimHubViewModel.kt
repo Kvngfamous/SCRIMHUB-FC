@@ -296,12 +296,7 @@ class ScrimHubViewModel(application: Application) : AndroidViewModel(application
                 )
             }
 
-        val localLobbyItems = db.lobbies.mapNotNull { lobby ->
-            val host = profileMap[lobby.hostId] ?: return@mapNotNull null
-            LobbyWithHost(lobby, host, isCloud = false, isHostedByMe = false)
-        }
-
-        val lobbyItems = cloudLobbyItems + localLobbyItems
+        val lobbyItems = if (!authUid.isNullOrBlank()) cloudLobbyItems else emptyList()
 
         val filtered = lobbyItems.filter { item ->
             val regionOk = session.filters.region == "All" ||
