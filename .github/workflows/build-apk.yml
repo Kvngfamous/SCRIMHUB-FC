@@ -11,20 +11,55 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Generate debug keystore if missing
+      - name: Configure Android SDK and accept licenses
+        shell: bash
         run: |
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "Using Android SDK at: $SDK_DIR"
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+
+          SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(command -v sdkmanager 2>/dev/null || find "$SDK_DIR" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
+          fi
+
+          if [ -n "$SDKMANAGER" ] && [ -x "$SDKMANAGER" ]; then
+            echo "Found sdkmanager: $SDKMANAGER"
+            set +o pipefail
+            yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+            set -o pipefail
+            "$SDKMANAGER" --install "platform-tools" "build-tools;37.0.0" "platforms;android-37.0" \
+              || "$SDKMANAGER" --install "platform-tools" "build-tools;36.0.0" "platforms;android-37" \
+              || true
+          else
+            echo "sdkmanager not found; relying on pre-installed SDK packages"
+          fi
+
+      - name: Prepare debug keystore
+        shell: bash
+        run: |
+          if [ -f debug.keystore ]; then
+            echo "Using existing debug.keystore"
+          elif [ -f debug.keystore.base64 ]; then
+            echo "Restoring debug.keystore from debug.keystore.base64"
+            tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
+            if ! keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey > /dev/null 2>&1; then
+              echo "Decoded keystore invalid; generating a fresh debug.keystore"
+              rm -f debug.keystore
+            fi
+          fi
+
           if [ ! -f debug.keystore ]; then
+            echo "Generating debug.keystore"
             keytool -genkeypair -v \
               -keystore debug.keystore \
               -storepass android \
@@ -36,15 +71,36 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Make Gradle wrapper executable
-        run: chmod +x gradlew
+      - name: Verify project files
+        shell: bash
+        run: |
+          sed -i 's/\r$//' gradlew
+          chmod +x gradlew
+          echo "Java version:"
+          java -version
+          echo "Checking required files:"
+          ls -la app/build.gradle.kts gradle/wrapper/gradle-wrapper.properties
+          [ -f app/google-services.json ] && echo "google-services.json: present" || echo "google-services.json: missing (plugin will warn/passthrough)"
+          [ -f gradle/wrapper/gradle-wrapper.jar ] && echo "gradle-wrapper.jar: present" || echo "gradle-wrapper.jar: missing (will use Gradle 9.3.1 fallback)"
 
       - name: Build Debug APK
-        run: ./gradlew :app:assembleDebug --no-daemon
+        shell: bash
+        run: |
+          if [ -f gradle/wrapper/gradle-wrapper.jar ]; then
+            ./gradlew :app:assembleDebug --no-daemon --stacktrace
+          else
+            echo "Downloading Gradle 9.3.1 distribution because gradle-wrapper.jar is missing..."
+            curl -fsSL https://services.gradle.org/distributions/gradle-9.3.1-bin.zip -o /tmp/gradle.zip
+            unzip -q /tmp/gradle.zip -d /tmp/gradle-dist
+            /tmp/gradle-dist/gradle-9.3.1/bin/gradle :app:assembleDebug --no-daemon --stacktrace
+          fi
+          cp app/build/outputs/apk/debug/app-debug.apk ScrimHub-FC.apk
 
       - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: ScrimHub-FC-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: ScrimHub-FC.apk
+          path: ScrimHub-FC.apk
+          archive: false
           retention-days: 30
+          if-no-files-found: error
