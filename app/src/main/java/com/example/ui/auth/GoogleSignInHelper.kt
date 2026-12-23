@@ -183,13 +183,20 @@ fun onGoogleSignInClicked(
                 onAuthError("Unexpected credential type returned.")
             }
         } catch (e: GetCredentialCancellationException) {
-            Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
-            onAuthCancelled()
+            val msg = e.message.orEmpty()
+            Log.w("Auth", "Google Sign-In cancelled/failed: $msg", e)
+            val looksLikeConfigError = listOf("28444", "developer", "reauth", "failed", "not set up", "error", "cannot find")
+                .any { msg.contains(it, ignoreCase = true) }
+            if (looksLikeConfigError) {
+                onAuthError("Google Sign-In blocked by Play Services: $msg")
+            } else {
+                onAuthCancelled()
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e("Auth", "Google Sign-In failed", e)
-            onAuthError(e.localizedMessage ?: "Google Sign-In failed.")
+            onAuthError(e.localizedMessage ?: "Google Sign-In failed (${e::class.java.simpleName}).")
         }
     }
 }

@@ -45,6 +45,8 @@ jobs:
           fi
 
       - name: Prepare debug keystore
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         shell: bash
         run: |
           if [ -f debug.keystore ]; then
@@ -56,10 +58,17 @@ jobs:
               echo "Decoded keystore invalid; generating a fresh debug.keystore"
               rm -f debug.keystore
             fi
+          elif [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            echo "Restoring debug.keystore from DEBUG_KEYSTORE_BASE64 secret"
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > debug.keystore
+            if ! keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey > /dev/null 2>&1; then
+              echo "Secret keystore invalid; generating a fresh debug.keystore"
+              rm -f debug.keystore
+            fi
           fi
 
           if [ ! -f debug.keystore ]; then
-            echo "Generating debug.keystore"
+            echo "::warning::Generating a new debug.keystore! Google Sign-In will fail until this SHA-1 is added in Firebase or DEBUG_KEYSTORE_BASE64 secret is set."
             keytool -genkeypair -v \
               -keystore debug.keystore \
               -storepass android \
@@ -70,6 +79,8 @@ jobs:
               -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
           fi
+          echo "Active signing keystore fingerprints:"
+          keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA1:|SHA256:" || true
 
       - name: Restore google-services.json
         env:
