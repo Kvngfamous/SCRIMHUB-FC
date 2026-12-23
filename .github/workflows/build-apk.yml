@@ -71,6 +71,23 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
+      - name: Restore google-services.json
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        shell: bash
+        run: |
+          if [ -f app/google-services.json ]; then
+            echo "Using app/google-services.json from repository"
+          elif [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            echo "Writing app/google-services.json from GOOGLE_SERVICES_JSON secret"
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+          else
+            echo "::error::Missing app/google-services.json! Add your app/google-services.json contents as a GitHub secret named GOOGLE_SERVICES_JSON (Settings -> Secrets and variables -> Actions -> New repository secret), then re-run this workflow."
+            exit 1
+          fi
+          python3 -c "import json; d = json.load(open('app/google-services.json')); assert d.get('project_info', {}).get('project_id'), 'missing project_id'"
+          echo "app/google-services.json validated OK"
+
       - name: Verify project files
         shell: bash
         run: |
@@ -79,8 +96,7 @@ jobs:
           echo "Java version:"
           java -version
           echo "Checking required files:"
-          ls -la app/build.gradle.kts gradle/wrapper/gradle-wrapper.properties
-          [ -f app/google-services.json ] && echo "google-services.json: present" || echo "google-services.json: missing (plugin will warn/passthrough)"
+          ls -la app/build.gradle.kts app/google-services.json gradle/wrapper/gradle-wrapper.properties
           [ -f gradle/wrapper/gradle-wrapper.jar ] && echo "gradle-wrapper.jar: present" || echo "gradle-wrapper.jar: missing (will use Gradle 9.3.1 fallback)"
 
       - name: Build Debug APK
