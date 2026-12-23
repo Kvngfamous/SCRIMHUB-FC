@@ -1,0 +1,6 @@
+{
+  "name": "ScrimHub FC",
+  "description": "Verified scrim & matchmaking hub for eFootball players with anti-abuse reputation tracking, peak hour lobbies, regional leaderboards, and shareable scrim cards.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,98 @@
+{
+  "entities": {
+    "UserProfileDoc": {
+      "title": "UserProfileDoc",
+      "description": "Authenticated player profile and reputation snapshot synced per user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID owning this profile." },
+        "username": { "type": "string", "description": "In-game eFootball username." },
+        "platform": { "type": "string", "enum": ["mobile", "console", "pc"] },
+        "region": { "type": "string", "description": "Player city or region." },
+        "division": { "type": "integer", "description": "Current eFootball division (1-10)." },
+        "playstyle": { "type": "string", "description": "Primary tactical playstyle." },
+        "cleanRating": { "type": "integer", "description": "Sportsmanship rating 0-100." },
+        "avgPingBars": { "type": "number", "description": "Rolling connection quality 1.0-5.0." },
+        "reliabilityScore": { "type": "integer", "description": "Join reliability rating 0-100." },
+        "noShowCount": { "type": "integer", "description": "Total missed 5-minute check-ins." },
+        "wins": { "type": "integer" },
+        "draws": { "type": "integer" },
+        "losses": { "type": "integer" },
+        "verifiedMatches": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on create." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on write." }
+      },
+      "required": ["userId", "username", "platform", "region", "division", "playstyle", "cleanRating", "avgPingBars", "reliabilityScore", "noShowCount", "wins", "draws", "losses", "verifiedMatches", "createdAt", "updatedAt"]
+    },
+    "SyncedMatchDoc": {
+      "title": "SyncedMatchDoc",
+      "description": "Verified or disputed scrim record and optional AI scoreboard scan evidence.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "opponentName": { "type": "string" },
+        "roomCode": { "type": "string" },
+        "format": { "type": "string", "enum": ["1_match", "bo3"] },
+        "status": { "type": "string", "enum": ["verified", "disputed", "cancelled"] },
+        "myClaim": { "type": "string", "enum": ["win", "draw", "loss"] },
+        "opponentClaim": { "type": "string", "enum": ["win", "draw", "loss"] },
+        "pointsDelta": { "type": "integer" },
+        "aiHomeScore": { "type": "integer" },
+        "aiAwayScore": { "type": "integer" },
+        "aiSuggestedResult": { "type": "string" },
+        "aiNotes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "opponentName", "roomCode", "format", "status", "myClaim", "opponentClaim", "pointsDelta", "createdAt", "updatedAt"]
+    },
+    "TournamentEntryDoc": {
+      "title": "TournamentEntryDoc",
+      "description": "Player signup and bracket progression for weekly city mini-tournaments.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "cupName": { "type": "string" },
+        "roundReached": { "type": "string" },
+        "registered": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "cupName", "roundReached", "registered", "createdAt", "updatedAt"]
+    },
+    "MatchChatMessageDoc": {
+      "title": "MatchChatMessageDoc",
+      "description": "Pre-match and post-match 1-on-1 chat message with moderation report flag.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "matchId": { "type": "string" },
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "text": { "type": "string" },
+        "isPreset": { "type": "boolean" },
+        "reported": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "matchId", "senderId", "senderName", "text", "isPreset", "reported", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfileDoc" },
+      "description": "Per-user ScrimHub FC profile and reputation snapshot."
+    },
+    "/users/{userId}/synced_matches/{matchId}": {
+      "schema": { "$ref": "#/entities/SyncedMatchDoc" },
+      "description": "Per-user synced scrim history and dispute/AI evidence log."
+    },
+    "/users/{userId}/tournaments/{tournamentId}": {
+      "schema": { "$ref": "#/entities/TournamentEntryDoc" },
+      "description": "Per-user weekly city cup entries and bracket progress."
+    },
+    "/users/{userId}/match_chats/{matchId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/MatchChatMessageDoc" },
+      "description": "Per-match 1-on-1 pre-game and post-game chat messages."
+    }
+  }
+}

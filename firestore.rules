@@ -1,0 +1,162 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function isSignedIn() { return request.auth != null; }
+    function isOwner(userId) { return isSignedIn() && request.auth.uid == userId; }
+
+    function isValidUserProfile(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.username is string && data.username.size() >= 1 && data.username.size() <= 30 &&
+        data.platform is string && data.platform in ['mobile', 'console', 'pc'] &&
+        data.region is string && data.region.size() >= 1 && data.region.size() <= 40 &&
+        data.division is int && data.division >= 1 && data.division <= 10 &&
+        data.playstyle is string && data.playstyle.size() >= 1 && data.playstyle.size() <= 40 &&
+        data.cleanRating is int && data.cleanRating >= 0 && data.cleanRating <= 100 &&
+        data.avgPingBars is number && data.avgPingBars >= 1.0 && data.avgPingBars <= 5.0 &&
+        data.reliabilityScore is int && data.reliabilityScore >= 0 && data.reliabilityScore <= 100 &&
+        data.noShowCount is int && data.noShowCount >= 0 && data.noShowCount <= 10000 &&
+        data.wins is int && data.wins >= 0 && data.wins <= 100000 &&
+        data.draws is int && data.draws >= 0 && data.draws <= 100000 &&
+        data.losses is int && data.losses >= 0 && data.losses <= 100000 &&
+        data.verifiedMatches is int && data.verifiedMatches >= 0 && data.verifiedMatches <= 300000 &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSyncedMatch(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.opponentName is string && data.opponentName.size() >= 1 && data.opponentName.size() <= 40 &&
+        data.roomCode is string && data.roomCode.size() >= 1 && data.roomCode.size() <= 20 &&
+        data.format is string && data.format in ['1_match', 'bo3'] &&
+        data.status is string && data.status in ['verified', 'disputed', 'cancelled'] &&
+        data.myClaim is string && data.myClaim in ['win', 'draw', 'loss'] &&
+        data.opponentClaim is string && data.opponentClaim in ['win', 'draw', 'loss'] &&
+        data.pointsDelta is int && data.pointsDelta >= 0 && data.pointsDelta <= 1000 &&
+        (!('aiHomeScore' in data) || data.aiHomeScore == null || (data.aiHomeScore is int && data.aiHomeScore >= 0 && data.aiHomeScore <= 99)) &&
+        (!('aiAwayScore' in data) || data.aiAwayScore == null || (data.aiAwayScore is int && data.aiAwayScore >= 0 && data.aiAwayScore <= 99)) &&
+        (!('aiSuggestedResult' in data) || data.aiSuggestedResult == null || (data.aiSuggestedResult is string && data.aiSuggestedResult.size() <= 20)) &&
+        (!('aiNotes' in data) || data.aiNotes == null || (data.aiNotes is string && data.aiNotes.size() <= 300)) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidTournamentEntry(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.cupName is string && data.cupName.size() >= 1 && data.cupName.size() <= 80 &&
+        data.roundReached is string && data.roundReached.size() >= 1 && data.roundReached.size() <= 40 &&
+        data.registered is bool &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isValidId(userId) && isOwner(userId) &&
+        incoming().keys().hasAll([
+          'userId', 'username', 'platform', 'region', 'division', 'playstyle',
+          'cleanRating', 'avgPingBars', 'reliabilityScore', 'noShowCount',
+          'wins', 'draws', 'losses', 'verifiedMatches', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'username', 'platform', 'region', 'division', 'playstyle',
+          'cleanRating', 'avgPingBars', 'reliabilityScore', 'noShowCount',
+          'wins', 'draws', 'losses', 'verifiedMatches', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidUserProfile(incoming(), userId);
+
+      allow update: if isValidId(userId) && isOwner(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'username', 'platform', 'region', 'division', 'playstyle',
+          'cleanRating', 'avgPingBars', 'reliabilityScore', 'noShowCount',
+          'wins', 'draws', 'losses', 'verifiedMatches', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      match /synced_matches/{matchId} {
+        allow get: if isValidId(userId) && isValidId(matchId) && isOwner(userId);
+        allow list: if isOwner(userId);
+
+        allow create: if isValidId(userId) && isValidId(matchId) && isOwner(userId) &&
+          incoming().keys().hasAll([
+            'userId', 'opponentName', 'roomCode', 'format', 'status',
+            'myClaim', 'opponentClaim', 'pointsDelta', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId', 'opponentName', 'roomCode', 'format', 'status',
+            'myClaim', 'opponentClaim', 'pointsDelta',
+            'aiHomeScore', 'aiAwayScore', 'aiSuggestedResult', 'aiNotes',
+            'createdAt', 'updatedAt'
+          ]) &&
+          isValidSyncedMatch(incoming(), userId);
+
+        allow update: if isValidId(userId) && isValidId(matchId) && isOwner(userId) &&
+          isValidSyncedMatch(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'aiHomeScore', 'aiAwayScore', 'aiSuggestedResult', 'aiNotes', 'updatedAt'
+          ]);
+
+        allow delete: if isValidId(userId) && isValidId(matchId) && isOwner(userId);
+      }
+
+      match /tournaments/{tournamentId} {
+        allow get: if isValidId(userId) && isValidId(tournamentId) && isOwner(userId);
+        allow list: if isOwner(userId);
+
+        allow create: if isValidId(userId) && isValidId(tournamentId) && isOwner(userId) &&
+          incoming().keys().hasAll(['userId', 'cupName', 'roundReached', 'registered', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'cupName', 'roundReached', 'registered', 'createdAt', 'updatedAt']) &&
+          isValidTournamentEntry(incoming(), userId);
+
+        allow update: if isValidId(userId) && isValidId(tournamentId) && isOwner(userId) &&
+          isValidTournamentEntry(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['roundReached', 'registered', 'updatedAt']);
+
+        allow delete: if isValidId(userId) && isValidId(tournamentId) && isOwner(userId);
+      }
+
+      match /match_chats/{matchId}/messages/{messageId} {
+        allow get: if isValidId(userId) && isValidId(matchId) && isValidId(messageId) && isOwner(userId);
+        allow list: if isValidId(userId) && isValidId(matchId) && isOwner(userId);
+
+        allow create: if isValidId(userId) && isValidId(matchId) && isValidId(messageId) && isOwner(userId) &&
+          incoming().keys().hasAll(['userId', 'matchId', 'senderId', 'senderName', 'text', 'isPreset', 'reported', 'createdAt']) &&
+          incoming().keys().hasOnly(['userId', 'matchId', 'senderId', 'senderName', 'text', 'isPreset', 'reported', 'createdAt']) &&
+          incoming().userId == userId &&
+          incoming().matchId == matchId &&
+          incoming().senderId is string && incoming().senderId.size() >= 1 && incoming().senderId.size() <= 128 &&
+          incoming().senderName is string && incoming().senderName.size() >= 1 && incoming().senderName.size() <= 40 &&
+          incoming().text is string && incoming().text.size() >= 1 && incoming().text.size() <= 240 &&
+          incoming().isPreset is bool &&
+          incoming().reported is bool &&
+          incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+
+        allow update: if isValidId(userId) && isValidId(matchId) && isValidId(messageId) && isOwner(userId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['reported']) &&
+          incoming().reported is bool;
+
+        allow delete: if isValidId(userId) && isValidId(matchId) && isValidId(messageId) && isOwner(userId);
+      }
+    }
+  }
+}
