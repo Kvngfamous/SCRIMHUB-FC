@@ -4,6 +4,9 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.CloudLobbyRecord
+import com.example.data.CloudMultiplayerRepository
+import com.example.data.CloudPresencePlayer
 import com.example.data.FirestoreSyncRepository
 import com.example.data.LocalScrimHubRepository
 import com.example.data.ScoreboardScannerRepository
@@ -101,6 +104,9 @@ data class ScrimHubUiState(
     val filteredLobbies: List<LobbyWithHost> = emptyList(),
     val filters: LobbyFilters = LobbyFilters(),
     val onlineCountInRegion: Int = 0,
+    val totalOnlineCount: Int = 0,
+    val isCloudPresenceLive: Boolean = false,
+    val myAuthUid: String? = null,
     val activeMatch: ActiveMatchUiData? = null,
     val h2hRecords: List<H2HRecord> = emptyList(),
     val topRival: H2HRecord? = null,
@@ -148,17 +154,28 @@ class ScrimHubViewModel(application: Application) : AndroidViewModel(application
         dao = ScrimDatabase.getInstance(application).scrimDao()
     )
     private val firestoreSync by lazy { FirestoreSyncRepository(application) }
+    private val cloudMultiplayer by lazy { CloudMultiplayerRepository(application) }
     private val scoreboardScanner by lazy { ScoreboardScannerRepository() }
 
     private val _sessionState = MutableStateFlow(SessionLocalState())
     private var toastJob: Job? = null
     private var playerSearchJob: Job? = null
+    private var heartbeatJob: Job? = null
+    private var presenceJob: Job? = null
+    private var cloudLobbiesJob: Job? = null
+    private val sharedChatJobs = mutableMapOf<String, Job>()
+    private val notifiedMatchedLobbyIds = mutableSetOf<String>()
+    private var initialCloudLobbySnapshotSeen = false
 
     private data class SessionLocalState(
         val initialized: Boolean = false,
         val onboarded: Boolean = false,
         val currentUserId: String? = null,
         val activeMatchId: String? = null,
+        val activeCloudMatch: ActiveMatchUiData? = null,
+        val activeCloudOpponentUid: String? = null,
+        val cloudPresencePlayers: List<CloudPresencePlayer> = emptyList(),
+        val cloudLobbies: List<CloudLobbyRecord> = emptyList(),
         val currentTab: MainTab = MainTab.LOBBIES,
         val filters: LobbyFilters = LobbyFilters(),
         val leaderboardRegionOnly: Boolean = true,
@@ -250,10 +267,33 @@ class ScrimHubViewModel(application: Application) : AndroidViewModel(application
             byId.values.toList()
         }
 
-        val lobbyItems = db.lobbies.mapNotNull { lobby ->
+        val cloudLobbyItems = session.cloudLobbies
+            .filter { it.status == "open" }
+            .map { record ->
+                LobbyWithHost(
+                    lobby = ScrimLobby(
+                        id = record.id,
+                        hostId = record.hostId,
+                        roomCode = record.roomCode,
+                        format = record.format,
+                        isRankedLadder = record.isRankedLadder,
+                        rules = record.rules,
+                        minCleanRating = record.minCleanRating,
+                        status = record.status,
+                        createdAt = record.createdAtMillis
+                    ),
+                    host = record.hostProfile,
+                    isCloud = true,
+                    isHostedByMe = (!authUid.isNullOrBlank() && record.hostId == authUid)
+                )
+            }
+
+        val localLobbyItems = db.lobbies.mapNotNull { lobby ->
             val host = profileMap[lobby.hostId] ?: return@mapNotNull null
-            LobbyWithHost(lobby, host)
+            LobbyWithHost(lobby, host, isCloud = false, isHostedByMe = false)
         }
+
+        val lobbyItems = cloudLobbyItems + localLobbyItems
 
         val filtered = lobbyItems.filter { item ->
             val regionOk = session.filters.region == "All" ||
@@ -276,7 +316,7 @@ class ScrimHubViewModel(application: Application) : AndroidViewModel(application
         val activeMatchObj = session.activeMatchId?.let { id ->
             db.matches.firstOrNull { it.id == id && it.status == MatchStatus.ACTIVE }
         }
-        val activeMatchUi = if (activeMatchObj != null && me != null) {
+        val activeMatchUi = session.activeCloudMatch ?: if (activeMatchObj != null && me != null) {
             val isHost = activeMatchObj.hostId == me.id
             val oppId = if (isHost) activeMatchObj.guestId else activeMatchObj.hostId
             val opponent = profileMap[oppId]
@@ -327,9 +367,25 @@ class ScrimHubViewModel(application: Application) : AndroidViewModel(application
             }
 
         val myRegion = me?.region ?: "Abuja"
-        val regionOnline = db.profiles.count { it.isOnline && it.region.equals(myRegion, ignoreCase = true) }
+        val nowMillis = System.currentTimeMillis()
+        val hasCloudPresence = !authUid.isNullOrBlank() && session.cloudPresencePlayers.isNotEmpty()
+        val activeCloudPlayers = if (hasCloudPresence) {
+            session.cloudPresencePlayers.filter { it.isActiveNow(nowMillis) }
+        } else emptyList()
+        val computedTotalOnline = if (hasCloudPresence) {
+            activeCloudPlayers.size.coerceAtLeast(if (session.onboarded) 1 else 0)
+        } else {
+            db.profiles.count { it.isOnline }.coerceAtLeast(1)
+        }
+        val computedRegionOnline = if (hasCloudPresence) {
+            activeCloudPlayers.count { it.profile.region.equals(myRegion, ignoreCase = true) }
+                .coerceAtLeast(if (session.onboarded && me != null) 1 else 0)
+        } else {
+            db.profiles.count { it.isOnline && it.region.equals(myRegion, ignoreCase = true) }
+                .coerceAtLeast(1)
+        }
 
-        val userName = me?.username ?: "KazeemFC"
+        val userName = me?.username ?: "Player"
         val resolvedTournaments = session.tournaments.map { cup ->
             if (cup.id == "cup_abuja_fri" && cup.matches.firstOrNull()?.playerA == "KazeemFC" && userName != "KazeemFC") {
                 cup.copy(
@@ -354,7 +410,10 @@ class ScrimHubViewModel(application: Application) : AndroidViewModel(application
             lobbies = lobbyItems,
             filteredLobbies = filtered,
             filters = session.filters,
-            onlineCountInRegion = (regionOnline + 9).coerceAtLeast(10),
+            onlineCountInRegion = computedRegionOnline,
+            totalOnlineCount = computedTotalOnline,
+            isCloudPresenceLive = hasCloudPresence,
+            myAuthUid = authUid,
             activeMatch = activeMatchUi,
             h2hRecords = h2hList,
             topRival = topRival,
@@ -455,8 +514,178 @@ class ScrimHubViewModel(application: Application) : AndroidViewModel(application
                     cloudSyncStatus = if (isAuthed) "Cloud Ready" else "Local"
                 )
             }
-            if (isAuthed && onboarded) {
-                syncProfileToCloud(silent = true)
+            if (isAuthed) {
+                if (onboarded) {
+                    syncProfileToCloud(silent = true)
+                }
+                startCloudMultiplayerStreams()
+            }
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        heartbeatJob?.cancel()
+        presenceJob?.cancel()
+        cloudLobbiesJob?.cancel()
+        sharedChatJobs.values.forEach { it.cancel() }
+        sharedChatJobs.clear()
+    }
+
+    private fun startCloudMultiplayerStreams() {
+        if (Firebase.auth.currentUser == null) return
+        if (presenceJob == null || presenceJob?.isActive != true) {
+            presenceJob = viewModelScope.launch {
+                cloudMultiplayer.observeOnlinePlayers().collect { players ->
+                    _sessionState.update { it.copy(cloudPresencePlayers = players) }
+                }
+            }
+        }
+        if (cloudLobbiesJob == null || cloudLobbiesJob?.isActive != true) {
+            cloudLobbiesJob = viewModelScope.launch {
+                cloudMultiplayer.observeCloudLobbies().collect { lobbies ->
+                    val myUid = cloudMultiplayer.currentAuthUid()
+                    val prevOpenIds = _sessionState.value.cloudLobbies
+                        .filter { it.status == "open" }
+                        .map { it.id }
+                        .toSet()
+
+                    _sessionState.update { state ->
+                        val activeCloud = state.activeCloudMatch
+                        val shouldCloseActive = activeCloud != null &&
+                            lobbies.firstOrNull { it.id == activeCloud.match.lobbyId }?.status == "closed"
+                        state.copy(
+                            cloudLobbies = lobbies,
+                            activeCloudMatch = if (shouldCloseActive) null else activeCloud,
+                            activeCloudOpponentUid = if (shouldCloseActive) null else state.activeCloudOpponentUid
+                        )
+                    }
+
+                    if (!myUid.isNullOrBlank()) {
+                        if (!initialCloudLobbySnapshotSeen) {
+                            initialCloudLobbySnapshotSeen = true
+                            lobbies.filter { it.hostId == myUid && it.status == "matched" }
+                                .forEach { notifiedMatchedLobbyIds.add(it.id) }
+                        } else {
+                            val newlyMatched = lobbies.firstOrNull { lobby ->
+                                lobby.hostId == myUid &&
+                                    lobby.status == "matched" &&
+                                    !lobby.guestId.isNullOrBlank() &&
+                                    lobby.id !in notifiedMatchedLobbyIds &&
+                                    (lobby.id in prevOpenIds || _sessionState.value.activeCloudMatch == null)
+                            }
+                            if (newlyMatched != null) {
+                                notifiedMatchedLobbyIds.add(newlyMatched.id)
+                                openHostCloudMatch(newlyMatched, myUid)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (heartbeatJob == null || heartbeatJob?.isActive != true) {
+            heartbeatJob = viewModelScope.launch {
+                while (Firebase.auth.currentUser != null) {
+                    if (_sessionState.value.onboarded) {
+                        val res = cloudMultiplayer.sendPresenceHeartbeat()
+                        if (res.isFailure) {
+                            // If public_profiles doc doesn't exist yet, create it silently.
+                            syncProfileToCloud(silent = true)
+                        }
+                    }
+                    delay(60_000L)
+                }
+            }
+        }
+    }
+
+    private fun openHostCloudMatch(lobby: CloudLobbyRecord, myUid: String) {
+        val guestUid = lobby.guestId ?: return
+        val guestName = lobby.guestName ?: "Challenger"
+        val guestProfile = _sessionState.value.cloudPresencePlayers
+            .firstOrNull { it.profile.id == guestUid }?.profile
+            ?: PlayerProfile(
+                id = guestUid,
+                username = guestName,
+                platform = lobby.hostProfile.platform,
+                region = lobby.hostProfile.region,
+                division = 5,
+                playstyle = Playstyle.QUICK_COUNTER,
+                isOnline = true
+            )
+        val chatId = CloudMultiplayerRepository.matchChatId(lobby.id)
+        val scrimMatch = ScrimMatch(
+            id = chatId,
+            lobbyId = lobby.id,
+            hostId = myUid,
+            guestId = guestUid,
+            roomCode = lobby.roomCode,
+            format = lobby.format,
+            isRankedLadder = lobby.isRankedLadder,
+            rules = lobby.rules,
+            status = MatchStatus.ACTIVE,
+            joinedAt = System.currentTimeMillis(),
+            opponentCheckedIn = true
+        )
+        _sessionState.update {
+            it.copy(
+                activeCloudMatch = ActiveMatchUiData(
+                    match = scrimMatch,
+                    opponent = guestProfile,
+                    isHost = true,
+                    h2h = null
+                ),
+                activeCloudOpponentUid = guestUid
+            )
+        }
+        observeSharedChatFor(chatId)
+        ScrimNotificationHelper.notifyPlayerJoinedRoom(getApplication(), guestProfile.username, lobby.roomCode)
+        showToast("${guestProfile.username} joined your room! Code ${lobby.roomCode} unlocked.")
+    }
+
+    private fun openGuestCloudMatch(lobby: CloudLobbyRecord, myUid: String) {
+        val chatId = CloudMultiplayerRepository.matchChatId(lobby.id)
+        val scrimMatch = ScrimMatch(
+            id = chatId,
+            lobbyId = lobby.id,
+            hostId = lobby.hostId,
+            guestId = myUid,
+            roomCode = lobby.roomCode,
+            format = lobby.format,
+            isRankedLadder = lobby.isRankedLadder,
+            rules = lobby.rules,
+            status = MatchStatus.ACTIVE,
+            joinedAt = System.currentTimeMillis(),
+            opponentCheckedIn = true
+        )
+        _sessionState.update {
+            it.copy(
+                activeCloudMatch = ActiveMatchUiData(
+                    match = scrimMatch,
+                    opponent = lobby.hostProfile,
+                    isHost = false,
+                    h2h = null
+                ),
+                activeCloudOpponentUid = lobby.hostId
+            )
+        }
+        observeSharedChatFor(chatId)
+        ScrimNotificationHelper.notifyPlayerJoinedRoom(getApplication(), lobby.hostProfile.username, lobby.roomCode)
+        showToast("Joined ${lobby.hostProfile.username}'s live room! Copy code and play.")
+    }
+
+    private fun observeSharedChatFor(chatId: String) {
+        if (Firebase.auth.currentUser == null) return
+        if (sharedChatJobs[chatId]?.isActive == true) return
+        sharedChatJobs[chatId] = viewModelScope.launch {
+            cloudMultiplayer.observeSharedChat(chatId).collect { cloudMessages ->
+                _sessionState.update { s ->
+                    val local = s.chatMessagesByMatch[chatId].orEmpty()
+                    val merged = (local + cloudMessages)
+                        .distinctBy { it.id }
+                        .sortedBy { it.timestampMillis }
+                    s.copy(chatMessagesByMatch = s.chatMessagesByMatch + (chatId to merged))
+                }
             }
         }
     }
@@ -1034,6 +1263,7 @@ class ScrimHubViewModel(application: Application) : AndroidViewModel(application
                 }.onFailure {
                     _sessionState.update { it.copy(cloudSyncStatus = "Sync Pending") }
                 }
+                startCloudMultiplayerStreams()
             }
             showToast(
                 if (useDemoLogin) "Demo login ready! Welcome back, ${profile.username}."
@@ -1070,40 +1300,86 @@ class ScrimHubViewModel(application: Application) : AndroidViewModel(application
         rules: List<String>,
         minCleanRating: Int
     ) {
+        val me = uiState.value.currentUser ?: return
         val uid = _sessionState.value.currentUserId ?: return
         viewModelScope.launch {
-            val match = repository.hostLobby(
-                hostId = uid,
-                roomCode = roomCode,
-                format = format,
-                isRankedLadder = isRankedLadder,
-                rules = rules,
-                minCleanRating = minCleanRating
-            )
-            _sessionState.update {
-                it.copy(
-                    showHostSheet = false,
-                    activeMatchId = match.id
+            if (Firebase.auth.currentUser != null) {
+                _sessionState.update { it.copy(showHostSheet = false) }
+                cloudMultiplayer.publishCloudLobby(
+                    hostProfile = me,
+                    roomCode = roomCode,
+                    format = format,
+                    isRankedLadder = isRankedLadder,
+                    rules = rules,
+                    minCleanRating = minCleanRating
+                ).onSuccess {
+                    showToast("Live lobby posted! All active testers can join now.")
+                }.onFailure { err ->
+                    showToast(err.localizedMessage ?: "Could not publish live lobby.", isError = true)
+                }
+            } else {
+                val match = repository.hostLobby(
+                    hostId = uid,
+                    roomCode = roomCode,
+                    format = format,
+                    isRankedLadder = isRankedLadder,
+                    rules = rules,
+                    minCleanRating = minCleanRating
                 )
+                _sessionState.update {
+                    it.copy(
+                        showHostSheet = false,
+                        activeMatchId = match.id
+                    )
+                }
+                val opponentName = uiState.value.allProfiles.firstOrNull { it.id == match.guestId }?.username ?: "Opponent"
+                ScrimNotificationHelper.notifyPlayerJoinedRoom(getApplication(), opponentName, match.roomCode)
+                showToast("Lobby live & matched! Room ${match.roomCode} unlocked.")
             }
-            val opponentName = uiState.value.allProfiles.firstOrNull { it.id == match.guestId }?.username ?: "Opponent"
-            ScrimNotificationHelper.notifyPlayerJoinedRoom(getApplication(), opponentName, match.roomCode)
-            showToast("Lobby live & matched! Room ${match.roomCode} unlocked.")
         }
     }
 
     fun joinLobby(lobbyId: String) {
+        val me = uiState.value.currentUser ?: return
         val uid = _sessionState.value.currentUserId ?: return
+        val cloudRecord = _sessionState.value.cloudLobbies.firstOrNull { it.id == lobbyId }
+        val authUid = Firebase.auth.currentUser?.uid
         viewModelScope.launch {
-            val match = repository.joinLobby(lobbyId, uid)
-            if (match != null) {
-                _sessionState.update { it.copy(activeMatchId = match.id) }
-                val hostName = uiState.value.allProfiles.firstOrNull { it.id == match.hostId }?.username ?: "Host"
-                ScrimNotificationHelper.notifyPlayerJoinedRoom(getApplication(), hostName, match.roomCode)
-                showToast("Joined room! Copy code and launch eFootball.")
+            if (cloudRecord != null && !authUid.isNullOrBlank()) {
+                if (cloudRecord.hostId == authUid) {
+                    closeHostedCloudLobby(lobbyId)
+                    return@launch
+                }
+                cloudMultiplayer.joinCloudLobby(lobbyId, me.username)
+                    .onSuccess { joined ->
+                        openGuestCloudMatch(joined, authUid)
+                    }
+                    .onFailure { err ->
+                        showToast(err.localizedMessage ?: "Lobby is no longer available.", isError = true)
+                    }
             } else {
-                showToast("Lobby is no longer available.", isError = true)
+                val match = repository.joinLobby(lobbyId, uid)
+                if (match != null) {
+                    _sessionState.update { it.copy(activeMatchId = match.id) }
+                    val hostName = uiState.value.allProfiles.firstOrNull { it.id == match.hostId }?.username ?: "Host"
+                    ScrimNotificationHelper.notifyPlayerJoinedRoom(getApplication(), hostName, match.roomCode)
+                    showToast("Joined room! Copy code and launch eFootball.")
+                } else {
+                    showToast("Lobby is no longer available.", isError = true)
+                }
             }
+        }
+    }
+
+    fun closeHostedCloudLobby(lobbyId: String) {
+        viewModelScope.launch {
+            cloudMultiplayer.closeCloudLobby(lobbyId)
+                .onSuccess {
+                    showToast("Your live lobby was closed.")
+                }
+                .onFailure { err ->
+                    showToast(err.localizedMessage ?: "Could not close lobby.", isError = true)
+                }
         }
     }
 
@@ -1294,7 +1570,15 @@ class ScrimHubViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun openChatWithPlayer(player: PlayerProfile) {
-        val matchId = "pm_${player.id}"
+        val authUid = Firebase.auth.currentUser?.uid
+        val isSharedCloudPlayer = !authUid.isNullOrBlank() &&
+            player.id != authUid &&
+            !player.id.startsWith("usr_")
+        val matchId = if (isSharedCloudPlayer) {
+            CloudMultiplayerRepository.directChatId(authUid!!, player.id)
+        } else {
+            "pm_${player.id}"
+        }
         val target = PostMatchChatTarget(
             matchId = matchId,
             opponent = player,
@@ -1302,7 +1586,11 @@ class ScrimHubViewModel(application: Application) : AndroidViewModel(application
             summaryText = "${player.divisionLabel} • ${player.region} • Code ${player.playerCode}"
         )
         _sessionState.update { it.copy(postMatchChatTarget = target) }
-        syncChatFromCloudIfSignedIn(matchId)
+        if (isSharedCloudPlayer) {
+            observeSharedChatFor(matchId)
+        } else {
+            syncChatFromCloudIfSignedIn(matchId)
+        }
     }
 
     fun updatePlayerSearchQuery(query: String) {
@@ -1357,6 +1645,12 @@ class ScrimHubViewModel(application: Application) : AndroidViewModel(application
 
     fun challengeDiscoveredPlayer(player: PlayerProfile) {
         val uid = _sessionState.value.currentUserId ?: return
+        val authUid = Firebase.auth.currentUser?.uid
+        if (!authUid.isNullOrBlank() && player.id != authUid && !player.id.startsWith("usr_")) {
+            openChatWithPlayer(player)
+            showToast("Opened live chat with ${player.username} to share a room code!")
+            return
+        }
         viewModelScope.launch {
             val match = repository.startRematch(uid, player.id)
             if (match != null) {
@@ -1413,11 +1707,13 @@ class ScrimHubViewModel(application: Application) : AndroidViewModel(application
                 }
             }
         }
+        val isSharedChat = matchId.startsWith("m_") || matchId.startsWith("dm_")
+        val authUid = Firebase.auth.currentUser?.uid
         val msgId = "msg_${now}_${(100..999).random()}"
         val msg = MatchChatMessage(
             id = msgId,
             matchId = matchId,
-            senderId = me.id,
+            senderId = if (isSharedChat && !authUid.isNullOrBlank()) authUid else me.id,
             senderName = me.username,
             text = cleanText,
             isPreset = isPreset,
@@ -1431,21 +1727,36 @@ class ScrimHubViewModel(application: Application) : AndroidViewModel(application
                 lastChatSentAtMillis = now
             )
         }
-        if (isPreset && uiState.value.activeMatch?.match?.id == matchId) {
+        if (isSharedChat && !authUid.isNullOrBlank()) {
             viewModelScope.launch {
-                repository.appendQuickChat(matchId, me.id, me.username, cleanText)
-            }
-        }
-        if (Firebase.auth.currentUser != null) {
-            viewModelScope.launch {
-                firestoreSync.sendMatchChatMessage(
-                    matchId = matchId,
-                    messageId = msgId,
-                    senderId = me.id,
+                cloudMultiplayer.sendSharedChatMessage(
+                    chatId = matchId,
+                    opponentUid = opponentId,
                     senderName = me.username,
                     text = cleanText,
-                    isPreset = isPreset
-                )
+                    isPreset = isPreset,
+                    messageId = msgId
+                ).onFailure { err ->
+                    showToast(err.localizedMessage ?: "Failed to deliver live chat message.", isError = true)
+                }
+            }
+        } else {
+            if (isPreset && uiState.value.activeMatch?.match?.id == matchId) {
+                viewModelScope.launch {
+                    repository.appendQuickChat(matchId, me.id, me.username, cleanText)
+                }
+            }
+            if (authUid != null) {
+                viewModelScope.launch {
+                    firestoreSync.sendMatchChatMessage(
+                        matchId = matchId,
+                        messageId = msgId,
+                        senderId = me.id,
+                        senderName = me.username,
+                        text = cleanText,
+                        isPreset = isPreset
+                    )
+                }
             }
         }
         return null
@@ -1471,7 +1782,11 @@ class ScrimHubViewModel(application: Application) : AndroidViewModel(application
         }
         if (Firebase.auth.currentUser != null) {
             viewModelScope.launch {
-                firestoreSync.reportMatchChatMessage(matchId, message.id)
+                if (matchId.startsWith("m_") || matchId.startsWith("dm_")) {
+                    cloudMultiplayer.reportSharedChatMessage(matchId, message.id)
+                } else {
+                    firestoreSync.reportMatchChatMessage(matchId, message.id)
+                }
             }
         }
         showToast("Message reported for moderation review.")
@@ -1548,6 +1863,21 @@ class ScrimHubViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun leaveActiveMatch() {
+        val cloudActive = _sessionState.value.activeCloudMatch
+        if (cloudActive != null) {
+            viewModelScope.launch {
+                cloudMultiplayer.closeCloudLobby(cloudActive.match.lobbyId)
+                _sessionState.update {
+                    it.copy(
+                        activeCloudMatch = null,
+                        activeCloudOpponentUid = null,
+                        showRateSheet = false
+                    )
+                }
+                showToast("Left live match room.")
+            }
+            return
+        }
         val active = uiState.value.activeMatch ?: return
         viewModelScope.launch {
             repository.leaveActiveMatch(active.match.id)
@@ -1602,6 +1932,46 @@ class ScrimHubViewModel(application: Application) : AndroidViewModel(application
         screenshotUri: String?,
         scanResult: ScoreboardScanResult?
     ) {
+        val cloudActive = _sessionState.value.activeCloudMatch
+        if (cloudActive != null) {
+            viewModelScope.launch {
+                cloudMultiplayer.closeCloudLobby(cloudActive.match.lobbyId)
+                val status = if (myClaim.inverse() == simulatedOpponentClaim) MatchStatus.VERIFIED else MatchStatus.DISPUTED
+                val pointsDelta = when {
+                    status == MatchStatus.DISPUTED -> 0
+                    myClaim == MatchResultClaim.WIN -> 3
+                    myClaim == MatchResultClaim.DRAW -> 1
+                    else -> 0
+                }
+                if (Firebase.auth.currentUser != null) {
+                    firestoreSync.syncMatchRecord(
+                        matchId = cloudActive.match.lobbyId,
+                        opponentName = cloudActive.opponent.username,
+                        roomCode = cloudActive.match.roomCode,
+                        format = cloudActive.match.format,
+                        status = status,
+                        myClaim = myClaim,
+                        opponentClaim = simulatedOpponentClaim,
+                        pointsDelta = pointsDelta,
+                        scanResult = scanResult
+                    ).onSuccess {
+                        _sessionState.update { it.copy(cloudSyncStatus = "Cloud Synced") }
+                    }
+                    syncProfileToCloud(silent = true)
+                }
+                _sessionState.update {
+                    it.copy(
+                        showRateSheet = false,
+                        scanState = ScoreboardScanUiState.Idle,
+                        activeCloudMatch = null,
+                        activeCloudOpponentUid = null,
+                        currentTab = MainTab.LEADERBOARD
+                    )
+                }
+                showToast("Live match result recorded & synced!")
+            }
+            return
+        }
         val active = uiState.value.activeMatch ?: return
         val me = uiState.value.currentUser ?: return
         viewModelScope.launch {

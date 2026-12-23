@@ -279,7 +279,9 @@ data class QuickChatMessage(
 
 data class LobbyWithHost(
     val lobby: ScrimLobby,
-    val host: PlayerProfile
+    val host: PlayerProfile,
+    val isCloud: Boolean = false,
+    val isHostedByMe: Boolean = false
 )
 
 data class LeaderboardEntry(

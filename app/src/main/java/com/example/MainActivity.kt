@@ -169,9 +169,14 @@ fun ScrimHubApp(
             // Alt-Tab Persistence: resume straight into Active Match Room if a match is active
             state.activeMatch != null -> {
                 val active = state.activeMatch!!
+                val activeMyId = if (active.match.id.startsWith("m_") && !state.myAuthUid.isNullOrBlank()) {
+                    state.myAuthUid!!
+                } else {
+                    state.currentUser?.id.orEmpty()
+                }
                 ActiveMatchScreen(
                     data = active,
-                    myUserId = state.currentUser?.id.orEmpty(),
+                    myUserId = activeMyId,
                     onCopyCodeToast = {
                         vm.showToast("Code copied! Open eFootball → Friend Match")
                     },
@@ -290,6 +295,8 @@ fun ScrimHubApp(
                                     lobbies = state.filteredLobbies,
                                     filters = state.filters,
                                     onlineCountInRegion = state.onlineCountInRegion,
+                                    totalOnlineCount = state.totalOnlineCount,
+                                    isCloudPresenceLive = state.isCloudPresenceLive,
                                     onUpdateFilters = vm::updateFilters,
                                     onClearFilters = vm::clearFilters,
                                     onJoinLobby = vm::joinLobby,
@@ -391,9 +398,14 @@ fun ScrimHubApp(
 
         if (state.postMatchChatTarget != null) {
             val chatTarget = state.postMatchChatTarget!!
+            val chatMyId = if (chatTarget.matchId.startsWith("dm_") && !state.myAuthUid.isNullOrBlank()) {
+                state.myAuthUid!!
+            } else {
+                state.currentUser?.id.orEmpty()
+            }
             PostMatchChatSheet(
                 target = chatTarget,
-                myUserId = state.currentUser?.id.orEmpty(),
+                myUserId = chatMyId,
                 messages = state.postMatchChatMessages,
                 isBlocked = chatTarget.opponent.id in state.blockedOpponentIds,
                 onDismiss = vm::closePostMatchChat,

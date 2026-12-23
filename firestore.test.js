@@ -208,3 +208,82 @@ test("Public profiles: signed-in users can search by name/code; unauth denied; c
       .get()
   );
 });
+
+test("Shared lobbies and 2-player chat: transactional join works; non-participants blocked", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const eveDb = testEnv.authenticatedContext("eve_uid_003").firestore();
+  const now = new Date(Date.now() - 3000);
+
+  const lobbyDoc = {
+    hostId: ALICE_UID,
+    hostName: "KazeemFC",
+    hostDivision: 2,
+    hostRegion: "Abuja",
+    hostPlatform: "mobile",
+    hostPlaystyle: "Quick Counter",
+    hostCleanRating: 98,
+    hostReliability: 100,
+    hostAvgPingBars: 4.7,
+    hostPlayerCode: "SHF-4K9M2A",
+    roomCode: "4455-6677",
+    format: "1_match",
+    isRankedLadder: true,
+    rules: ["No Smart Assist"],
+    minCleanRating: 90,
+    status: "open",
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  await assertSucceeds(aliceDb.collection("lobbies").doc("lob_1").set(lobbyDoc));
+  await assertSucceeds(bobDb.collection("lobbies").get());
+
+  // Bob joins Alice's open lobby atomically
+  await assertSucceeds(
+    bobDb.collection("lobbies").doc("lob_1").update({
+      status: "matched",
+      guestId: BOB_UID,
+      guestName: "WuseViper",
+      matchId: "lob_1",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Eve cannot steal a matched lobby
+  await assertFails(
+    eveDb.collection("lobbies").doc("lob_1").update({
+      status: "matched",
+      guestId: "eve_uid_003",
+      guestName: "EveFC",
+      matchId: "lob_1",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Shared 2-player chat strictly between Alice and Bob
+  const msg = {
+    chatId: "m_lob_1",
+    participantIds: [ALICE_UID, BOB_UID],
+    senderId: ALICE_UID,
+    senderName: "KazeemFC",
+    text: "Room is live, ready?",
+    isPreset: false,
+    reported: false,
+    createdAt: now,
+  };
+
+  await assertSucceeds(
+    aliceDb.collection("shared_chats").doc("m_lob_1").collection("messages").doc("msg1").set(msg)
+  );
+  await assertSucceeds(
+    bobDb.collection("shared_chats").doc("m_lob_1").collection("messages")
+      .where("participantIds", "array-contains", BOB_UID)
+      .get()
+  );
+  await assertFails(
+    eveDb.collection("shared_chats").doc("m_lob_1").collection("messages")
+      .where("participantIds", "array-contains", "eve_uid_003")
+      .get()
+  );
+});

@@ -99,6 +99,51 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "username", "usernameLower", "playerCode", "platform", "region", "division", "playstyle", "cleanRating", "avgPingBars", "reliabilityScore", "wins", "draws", "losses", "verifiedMatches", "updatedAt"]
+    },
+    "CloudLobbyDoc": {
+      "title": "CloudLobbyDoc",
+      "description": "Shared scrim lobby visible to all signed-in players for real-time hosting and atomic joining.",
+      "type": "object",
+      "properties": {
+        "hostId": { "type": "string" },
+        "hostName": { "type": "string" },
+        "hostDivision": { "type": "integer" },
+        "hostRegion": { "type": "string" },
+        "hostPlatform": { "type": "string", "enum": ["mobile", "console", "pc"] },
+        "hostPlaystyle": { "type": "string" },
+        "hostCleanRating": { "type": "integer" },
+        "hostReliability": { "type": "integer" },
+        "hostAvgPingBars": { "type": "number" },
+        "hostPlayerCode": { "type": "string" },
+        "roomCode": { "type": "string" },
+        "format": { "type": "string", "enum": ["1_match", "bo3"] },
+        "isRankedLadder": { "type": "boolean" },
+        "rules": { "type": "array", "items": { "type": "string" } },
+        "minCleanRating": { "type": "integer" },
+        "status": { "type": "string", "enum": ["open", "matched", "closed"] },
+        "guestId": { "type": "string" },
+        "guestName": { "type": "string" },
+        "matchId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["hostId", "hostName", "hostDivision", "hostRegion", "hostPlatform", "hostPlaystyle", "hostCleanRating", "hostReliability", "hostAvgPingBars", "hostPlayerCode", "roomCode", "format", "isRankedLadder", "rules", "minCleanRating", "status", "createdAt", "updatedAt"]
+    },
+    "SharedChatMessageDoc": {
+      "title": "SharedChatMessageDoc",
+      "description": "Live 2-player chat message visible only to the two participants in participantIds.",
+      "type": "object",
+      "properties": {
+        "chatId": { "type": "string" },
+        "participantIds": { "type": "array", "items": { "type": "string" } },
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "text": { "type": "string" },
+        "isPreset": { "type": "boolean" },
+        "reported": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["chatId", "participantIds", "senderId", "senderName", "text", "isPreset", "reported", "createdAt"]
     }
   },
   "firestore": {
@@ -116,11 +161,19 @@
     },
     "/users/{userId}/match_chats/{matchId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/MatchChatMessageDoc" },
-      "description": "Per-match 1-on-1 pre-game and post-game chat messages."
+      "description": "Legacy per-user match chat messages."
     },
     "/public_profiles/{userId}": {
       "schema": { "$ref": "#/entities/PublicProfileDoc" },
-      "description": "Authenticated-read public player directory for search by username or playerCode."
+      "description": "Authenticated-read public player directory and live presence heartbeat."
+    },
+    "/lobbies/{lobbyId}": {
+      "schema": { "$ref": "#/entities/CloudLobbyDoc" },
+      "description": "Shared cloud scrim lobbies for real-time pairing across all testers."
+    },
+    "/shared_chats/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/SharedChatMessageDoc" },
+      "description": "Shared 2-player live chat messages scoped strictly to participantIds."
     }
   }
 }

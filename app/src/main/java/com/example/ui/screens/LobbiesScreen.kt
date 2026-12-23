@@ -101,6 +101,8 @@ fun LobbiesScreen(
     lobbies: List<LobbyWithHost>,
     filters: LobbyFilters,
     onlineCountInRegion: Int,
+    totalOnlineCount: Int = onlineCountInRegion,
+    isCloudPresenceLive: Boolean = false,
     onUpdateFilters: ((LobbyFilters) -> LobbyFilters) -> Unit,
     onClearFilters: () -> Unit,
     onJoinLobby: (String) -> Unit,
@@ -181,7 +183,9 @@ fun LobbiesScreen(
             item {
                 PeakHourBanner(
                     region = activeRegion,
-                    onlineCount = onlineCountInRegion
+                    onlineCount = onlineCountInRegion,
+                    totalOnlineCount = totalOnlineCount,
+                    isCloudPresenceLive = isCloudPresenceLive
                 )
             }
 
@@ -443,7 +447,12 @@ fun LobbiesScreen(
 }
 
 @Composable
-private fun PeakHourBanner(region: String, onlineCount: Int) {
+private fun PeakHourBanner(
+    region: String,
+    onlineCount: Int,
+    totalOnlineCount: Int,
+    isCloudPresenceLive: Boolean
+) {
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -489,7 +498,7 @@ private fun PeakHourBanner(region: String, onlineCount: Int) {
                             .background(PitchGreen)
                     )
                     Text(
-                        text = "$region Peak Hour Live".uppercase(),
+                        text = (if (isCloudPresenceLive) "$region Live Network" else "$region Peak Hour Live").uppercase(),
                         style = MaterialTheme.typography.labelSmall,
                         color = PitchGreen,
                         fontWeight = FontWeight.Bold,
@@ -497,8 +506,13 @@ private fun PeakHourBanner(region: String, onlineCount: Int) {
                     )
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    val countLabel = if (isCloudPresenceLive) {
+                        if (totalOnlineCount == 1) "1 player online now" else "$totalOnlineCount players online now"
+                    } else {
+                        if (onlineCount == 1) "1 player online right now" else "$onlineCount players online right now"
+                    }
                     Text(
-                        text = "$onlineCount players online right now",
+                        text = countLabel,
                         style = MaterialTheme.typography.titleLarge,
                         color = TextPrimary
                     )
@@ -512,8 +526,13 @@ private fun PeakHourBanner(region: String, onlineCount: Int) {
                             tint = AmberWarning,
                             modifier = Modifier.size(13.dp)
                         )
+                        val subtitle = if (isCloudPresenceLive) {
+                            "$onlineCount active in $region • Shared live rooms"
+                        } else {
+                            "8:00 PM – 10:00 PM • Fast 5-bar regional matching"
+                        }
                         Text(
-                            text = "8:00 PM – 10:00 PM • Fast 5-bar regional matching",
+                            text = subtitle,
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary,
                             maxLines = 1,
@@ -574,6 +593,23 @@ private fun LobbyCard(
                             overflow = TextOverflow.Ellipsis
                         )
                         DivisionBadge(division = host.division)
+                        if (item.isCloud) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(PitchGreenGlow)
+                                    .border(1.dp, PitchGreen.copy(alpha = 0.6f), RoundedCornerShape(6.dp))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = if (item.isHostedByMe) "YOUR ROOM" else "LIVE",
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = PitchGreen,
+                                    letterSpacing = 0.5.sp
+                                )
+                            }
+                        }
                     }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -701,8 +737,8 @@ private fun LobbyCard(
                     shape = RoundedCornerShape(12.dp),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = PitchGreen,
-                        contentColor = OnPitchGreen
+                        containerColor = if (item.isHostedByMe) ElevatedSurface else PitchGreen,
+                        contentColor = if (item.isHostedByMe) AmberWarning else OnPitchGreen
                     ),
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
@@ -710,7 +746,7 @@ private fun LobbyCard(
                         .testTag("join_room_${lobby.id}")
                 ) {
                     Text(
-                        text = "Join Room",
+                        text = if (item.isHostedByMe) "Close Room" else "Join Room",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold
                     )

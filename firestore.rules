@@ -182,7 +182,7 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(userId);
       allow list: if isSignedIn();
 
-      allow create, update: if isValidId(userId) && isOwner(userId) &&
+      allow create: if isValidId(userId) && isOwner(userId) &&
         incoming().keys().hasAll([
           'userId', 'username', 'usernameLower', 'playerCode', 'platform', 'region',
           'division', 'playstyle', 'cleanRating', 'avgPingBars', 'reliabilityScore',
@@ -195,7 +195,117 @@ service cloud.firestore {
         ]) &&
         isValidPublicProfile(incoming(), userId);
 
+      allow update: if isValidId(userId) && isOwner(userId) &&
+        (
+          (incoming().diff(existing()).affectedKeys().hasOnly(['updatedAt']) &&
+            incoming().updatedAt is timestamp && incoming().updatedAt <= request.time) ||
+          (incoming().keys().hasOnly([
+              'userId', 'username', 'usernameLower', 'playerCode', 'platform', 'region',
+              'division', 'playstyle', 'cleanRating', 'avgPingBars', 'reliabilityScore',
+              'wins', 'draws', 'losses', 'verifiedMatches', 'updatedAt'
+            ]) && isValidPublicProfile(incoming(), userId))
+        );
+
       allow delete: if isValidId(userId) && isOwner(userId);
+    }
+
+    function isValidLobbyBase(data) {
+      return data.hostId is string && isValidId(data.hostId) &&
+        data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 30 &&
+        data.hostDivision is int && data.hostDivision >= 1 && data.hostDivision <= 10 &&
+        data.hostRegion is string && data.hostRegion.size() >= 1 && data.hostRegion.size() <= 40 &&
+        data.hostPlatform is string && data.hostPlatform in ['mobile', 'console', 'pc'] &&
+        data.hostPlaystyle is string && data.hostPlaystyle.size() >= 1 && data.hostPlaystyle.size() <= 40 &&
+        data.hostCleanRating is int && data.hostCleanRating >= 0 && data.hostCleanRating <= 100 &&
+        data.hostReliability is int && data.hostReliability >= 0 && data.hostReliability <= 100 &&
+        data.hostAvgPingBars is number && data.hostAvgPingBars >= 1.0 && data.hostAvgPingBars <= 5.0 &&
+        data.hostPlayerCode is string && data.hostPlayerCode.matches('^SHF-[A-Z0-9]{6}$') &&
+        data.roomCode is string && data.roomCode.size() >= 1 && data.roomCode.size() <= 20 &&
+        data.format is string && data.format in ['1_match', 'bo3'] &&
+        data.isRankedLadder is bool &&
+        data.rules is list && data.rules.size() <= 10 &&
+        data.minCleanRating is int && data.minCleanRating >= 0 && data.minCleanRating <= 100 &&
+        data.status is string && data.status in ['open', 'matched', 'closed'] &&
+        (!('guestId' in data) || data.guestId == null || (data.guestId is string && isValidId(data.guestId))) &&
+        (!('guestName' in data) || data.guestName == null || (data.guestName is string && data.guestName.size() >= 1 && data.guestName.size() <= 30)) &&
+        (!('matchId' in data) || data.matchId == null || (data.matchId is string && isValidId(data.matchId))) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /lobbies/{lobbyId} {
+      allow get: if isSignedIn() && isValidId(lobbyId);
+      allow list: if isSignedIn();
+
+      allow create: if isSignedIn() && isValidId(lobbyId) &&
+        incoming().keys().hasAll([
+          'hostId', 'hostName', 'hostDivision', 'hostRegion', 'hostPlatform',
+          'hostPlaystyle', 'hostCleanRating', 'hostReliability', 'hostAvgPingBars',
+          'hostPlayerCode', 'roomCode', 'format', 'isRankedLadder', 'rules',
+          'minCleanRating', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'hostId', 'hostName', 'hostDivision', 'hostRegion', 'hostPlatform',
+          'hostPlaystyle', 'hostCleanRating', 'hostReliability', 'hostAvgPingBars',
+          'hostPlayerCode', 'roomCode', 'format', 'isRankedLadder', 'rules',
+          'minCleanRating', 'status', 'guestId', 'guestName', 'matchId', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().hostId == request.auth.uid &&
+        incoming().status == 'open' &&
+        isValidLobbyBase(incoming());
+
+      allow update: if isSignedIn() && isValidId(lobbyId) &&
+        isValidLobbyBase(incoming()) &&
+        incoming().hostId == existing().hostId &&
+        incoming().roomCode == existing().roomCode &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          // Host can update status (open/matched/closed)
+          (existing().hostId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+          // Joining guest atomically claims an open lobby
+          (existing().status == 'open' &&
+            existing().hostId != request.auth.uid &&
+            incoming().status == 'matched' &&
+            incoming().guestId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'guestId', 'guestName', 'matchId', 'updatedAt'])) ||
+          // Matched guest can close the room when leaving
+          (existing().status == 'matched' &&
+            existing().guestId == request.auth.uid &&
+            incoming().status == 'closed' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+
+      allow delete: if isSignedIn() && isValidId(lobbyId) && existing().hostId == request.auth.uid;
+    }
+
+    match /shared_chats/{chatId}/messages/{messageId} {
+      allow get: if isSignedIn() && isValidId(chatId) && isValidId(messageId) &&
+        request.auth.uid in existing().participantIds;
+      allow list: if isSignedIn() && isValidId(chatId) &&
+        request.auth.uid in existing().participantIds;
+
+      allow create: if isSignedIn() && isValidId(chatId) && isValidId(messageId) &&
+        incoming().keys().hasAll(['chatId', 'participantIds', 'senderId', 'senderName', 'text', 'isPreset', 'reported', 'createdAt']) &&
+        incoming().keys().hasOnly(['chatId', 'participantIds', 'senderId', 'senderName', 'text', 'isPreset', 'reported', 'createdAt']) &&
+        incoming().chatId == chatId &&
+        incoming().participantIds is list &&
+        incoming().participantIds.size() == 2 &&
+        request.auth.uid in incoming().participantIds &&
+        incoming().senderId == request.auth.uid &&
+        incoming().senderName is string && incoming().senderName.size() >= 1 && incoming().senderName.size() <= 40 &&
+        incoming().text is string && incoming().text.size() >= 1 && incoming().text.size() <= 240 &&
+        incoming().isPreset is bool &&
+        incoming().reported is bool &&
+        incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+
+      allow update: if isSignedIn() && isValidId(chatId) && isValidId(messageId) &&
+        request.auth.uid in existing().participantIds &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['reported']) &&
+        incoming().reported is bool;
+
+      allow delete: if isSignedIn() && isValidId(chatId) && isValidId(messageId) &&
+        existing().senderId == request.auth.uid;
     }
   }
 }
