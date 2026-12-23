@@ -87,7 +87,6 @@ fun PostMatchRatingSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var myClaim by rememberSaveable { mutableStateOf(MatchResultClaim.WIN) }
-    var simulateDispute by rememberSaveable { mutableStateOf(false) }
     var connectionBars by rememberSaveable { mutableIntStateOf(5) }
     var selectedTags by remember { mutableStateOf(setOf(FairPlayTag.CLEAN_GAME)) }
     var pickedUri by rememberSaveable { mutableStateOf<String?>(null) }
@@ -107,8 +106,8 @@ fun PostMatchRatingSheet(
         onClearScan()
     }
 
-    val effectiveOppClaim = if (simulateDispute) MatchResultClaim.WIN else myClaim.inverse()
-    val willDispute = myClaim == MatchResultClaim.WIN && effectiveOppClaim == MatchResultClaim.WIN
+    val effectiveOppClaim = myClaim.inverse()
+    val willDispute = false
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -193,87 +192,19 @@ fun PostMatchRatingSheet(
                 }
             }
 
-            // Simulated Opponent Claim Toggle (for testing VERIFIED vs DISPUTED)
+            // Verification Info Notice
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),
-                color = if (willDispute) CrimsonGlow else ElevatedSurface,
-                border = BorderStroke(
-                    1.dp,
-                    if (willDispute) CrimsonDispute.copy(alpha = 0.6f) else CrispBorder
-                )
+                color = ElevatedSurface,
+                border = BorderStroke(1.dp, CrispBorder)
             ) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "DEMO: SIMULATED OPPONENT CLAIM",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (willDispute) CrimsonDispute else TextMuted,
-                        fontSize = 10.sp
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Surface(
-                            modifier = Modifier
-                                .weight(1f)
-                                .minimumInteractiveComponentSize()
-                                .clickable { simulateDispute = false },
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (!simulateDispute) PitchGreenGlow else CardSurface,
-                            border = BorderStroke(1.dp, if (!simulateDispute) PitchGreen else CrispBorder)
-                        ) {
-                            Box(
-                                modifier = Modifier.padding(vertical = 10.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "Agrees (${myClaim.inverse().label})",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (!simulateDispute) PitchGreen else TextSecondary
-                                )
-                            }
-                        }
-                        Surface(
-                            modifier = Modifier
-                                .weight(1f)
-                                .minimumInteractiveComponentSize()
-                                .clickable { simulateDispute = true },
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (simulateDispute) CrimsonGlow else CardSurface,
-                            border = BorderStroke(1.dp, if (simulateDispute) CrimsonDispute else CrispBorder)
-                        ) {
-                            Box(
-                                modifier = Modifier.padding(vertical = 10.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "Also Claims Win",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (simulateDispute) CrimsonDispute else TextSecondary
-                                )
-                            }
-                        }
-                    }
-                    if (willDispute) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Warning,
-                                contentDescription = null,
-                                tint = CrimsonDispute,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Text(
-                                text = "Conflict detected: match will be marked DISPUTED (0 pts).",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = CrimsonDispute
-                            )
-                        }
-                    }
-                }
+                Text(
+                    text = "If both players report conflicting wins, attach a full-time scoreboard screenshot below so AI verification can review it.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
+                    modifier = Modifier.padding(12.dp)
+                )
             }
 
             // Connection Quality (separate from clean rating!)

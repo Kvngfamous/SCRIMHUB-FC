@@ -83,12 +83,12 @@ fun OnboardingScreen(
     onComplete: (String, Platform, String, Int, Playstyle, Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var useDemoLogin by rememberSaveable { mutableStateOf(false) }
     var username by rememberSaveable { mutableStateOf("") }
     var platform by rememberSaveable { mutableStateOf(Platform.MOBILE) }
     var region by rememberSaveable { mutableStateOf("Abuja") }
     var division by rememberSaveable { mutableIntStateOf(2) }
     var playstyle by rememberSaveable { mutableStateOf(Playstyle.QUICK_COUNTER) }
+    val canContinue = username.trim().length >= 2
 
     Box(
         modifier = modifier
@@ -155,87 +155,40 @@ fun OnboardingScreen(
                 modifier = Modifier.padding(horizontal = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // Quick Demo / Mock Login Toggle
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    color = if (useDemoLogin) PitchGreenGlow else CardSurface,
-                    border = BorderStroke(
-                        1.dp,
-                        if (useDemoLogin) PitchGreen.copy(alpha = 0.6f) else CrispBorder
+                // In-Game Username
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "IN-GAME USERNAME",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextMuted
                     )
-                ) {
-                    Row(
+                    OutlinedTextField(
+                        value = username,
+                        onValueChange = { if (it.length <= 20) username = it },
+                        placeholder = { Text("e.g. WusePressFC", color = TextMuted) },
+                        supportingText = {
+                            Text(
+                                text = "Visible to other players. You'll also get a unique SHF-XXXXXX code.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextMuted
+                            )
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = PitchGreen,
+                            unfocusedBorderColor = CrispBorder,
+                            focusedContainerColor = CardSurface,
+                            unfocusedContainerColor = CardSurface,
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary,
+                            cursorColor = PitchGreen
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Bolt,
-                                contentDescription = null,
-                                tint = PitchGreen,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Column {
-                                Text(
-                                    text = "Quick Demo Login",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = TextPrimary
-                                )
-                                Text(
-                                    text = "Load KazeemFC (Div 2 • Abuja • 97% Clean)",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = TextSecondary
-                                )
-                            }
-                        }
-                        Switch(
-                            checked = useDemoLogin,
-                            onCheckedChange = { useDemoLogin = it },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = OnPitchGreen,
-                                checkedTrackColor = PitchGreen
-                            ),
-                            modifier = Modifier.testTag("demo_login_switch")
-                        )
-                    }
+                            .testTag("username_input")
+                    )
                 }
-
-                if (!useDemoLogin) {
-                    // In-Game Username
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "IN-GAME USERNAME",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextMuted
-                        )
-                        OutlinedTextField(
-                            value = username,
-                            onValueChange = { if (it.length <= 20) username = it },
-                            placeholder = { Text("e.g. WusePressFC", color = TextMuted) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = PitchGreen,
-                                unfocusedBorderColor = CrispBorder,
-                                focusedContainerColor = CardSurface,
-                                unfocusedContainerColor = CardSurface,
-                                focusedTextColor = TextPrimary,
-                                unfocusedTextColor = TextPrimary,
-                                cursorColor = PitchGreen
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("username_input")
-                        )
-                    }
 
                     // Platform Selector
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -387,14 +340,13 @@ fun OnboardingScreen(
                             }
                         }
                     }
-                }
-
                 Spacer(modifier = Modifier.height(4.dp))
 
                 Button(
                     onClick = {
-                        onComplete(username, platform, region, division, playstyle, useDemoLogin)
+                        onComplete(username.trim(), platform, region, division, playstyle, false)
                     },
+                    enabled = canContinue,
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = PitchGreen,
@@ -406,7 +358,7 @@ fun OnboardingScreen(
                         .testTag("onboarding_continue_button")
                 ) {
                     Text(
-                        text = if (useDemoLogin) "Enter as KazeemFC" else "Enter Scrim Lobbies",
+                        text = "Create Player Card",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold
                     )

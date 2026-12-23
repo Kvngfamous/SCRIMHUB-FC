@@ -187,17 +187,29 @@ class LocalScrimHubRepository(
         val profile = if (useDemoLogin) {
             dao.getProfileById(SeedData.DEMO_USER_ID)?.toDomain() ?: SeedData.demoProfile()
         } else {
-            val cleanName = username.trim().ifBlank { "PitchStarter" }
-            val existingDemo = dao.getProfileById(SeedData.DEMO_USER_ID)?.toDomain() ?: SeedData.demoProfile()
-            val updated = existingDemo.copy(
+            val cleanName = username.trim().take(20).ifBlank { "PitchStarter" }
+            val newId = "usr_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+            val fresh = PlayerProfile(
+                id = newId,
                 username = cleanName,
                 platform = platform,
                 region = region,
                 division = division.coerceIn(1, 10),
-                playstyle = playstyle
+                playstyle = playstyle,
+                cleanRating = 100,
+                avgPingBars = 4.5,
+                reliabilityScore = 100,
+                noShowCount = 0,
+                wins = 0,
+                draws = 0,
+                losses = 0,
+                verifiedMatches = 0,
+                raterTrustScore = 1.0,
+                isOnline = true,
+                createdAt = System.currentTimeMillis()
             )
-            dao.upsertProfile(updated.toEntity())
-            updated
+            dao.upsertProfile(fresh.toEntity())
+            fresh
         }
         prefs.edit()
             .putString(KEY_USER_ID, profile.id)

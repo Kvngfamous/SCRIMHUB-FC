@@ -1563,7 +1563,7 @@ class ScrimHubViewModel(application: Application) : AndroidViewModel(application
             val remaining = ReputationEngine.MIN_MATCH_ELAPSED_SECONDS - elapsed
             val mins = remaining / 60
             val secs = remaining % 60
-            showToast("Anti-abuse gate: wait %d:%02d or toggle Simulate 6+ mins.".format(mins, secs), isError = true)
+            showToast("Anti-abuse gate: wait %d:%02d before rating.".format(mins, secs), isError = true)
         } else {
             _sessionState.update { it.copy(showRateSheet = true, scanState = ScoreboardScanUiState.Idle) }
         }

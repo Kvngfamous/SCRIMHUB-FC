@@ -641,32 +641,15 @@ fun ProfileScreen(
             }
         }
 
-        // Reset Demo Data & Sign Out
+        // Sign Out
         item {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 6.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
+                horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                TextButton(
-                    onClick = onResetDemo,
-                    modifier = Modifier.minimumInteractiveComponentSize()
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.RestartAlt,
-                        contentDescription = null,
-                        tint = TextMuted,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "Reset Demo",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = TextMuted
-                    )
-                }
                 TextButton(
                     onClick = onSignOut,
                     modifier = Modifier

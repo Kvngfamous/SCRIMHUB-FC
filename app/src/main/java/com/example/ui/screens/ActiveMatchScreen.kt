@@ -423,19 +423,6 @@ fun ActiveMatchScreen(
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text("Checked In", color = PitchGreen, style = MaterialTheme.typography.labelMedium, maxLines = 1)
                                 }
-                                if (!noShowTimedOut) {
-                                    OutlinedButton(
-                                        onClick = onSimulateFiveMinNoShow,
-                                        shape = RoundedCornerShape(10.dp),
-                                        border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.6f)),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .minimumInteractiveComponentSize()
-                                            .testTag("simulate_noshow_button")
-                                    ) {
-                                        Text("Sim 5m No-Show", color = AmberWarning, style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                                    }
-                                }
                             }
                         }
 
@@ -509,31 +496,6 @@ fun ActiveMatchScreen(
                                 fontSize = 22.sp,
                                 color = if (gateUnlocked) PitchGreen else TextPrimary
                             )
-                        }
-
-                        if (!gateUnlocked) {
-                            OutlinedButton(
-                                onClick = onSimulateSixMins,
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.6f)),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("simulate_6min_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.FastForward,
-                                    contentDescription = null,
-                                    tint = AmberWarning,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "Demo: Simulate 6+ mins elapsed",
-                                    color = AmberWarning,
-                                    style = MaterialTheme.typography.labelMedium
-                                )
-                            }
                         }
                     }
                 }
