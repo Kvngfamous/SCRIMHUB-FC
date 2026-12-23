@@ -166,6 +166,14 @@ class ScrimHubViewModel(application: Application) : AndroidViewModel(application
     private val sharedChatJobs = mutableMapOf<String, Job>()
     private val notifiedMatchedLobbyIds = mutableSetOf<String>()
     private var initialCloudLobbySnapshotSeen = false
+    private var isAppInForeground = true
+    private var lastHeartbeatSentMillis = 0L
+    private var confirmedActiveCloudLobbyId: String? = null
+
+    private companion object {
+        const val HEARTBEAT_INTERVAL_MS = 180_000L // 3 minutes (3x fewer writes)
+        const val HEARTBEAT_MIN_GAP_MS = 150_000L  // Prevent alt-tab write spam
+    }
 
     private data class SessionLocalState(
         val initialized: Boolean = false,
@@ -525,15 +533,41 @@ class ScrimHubViewModel(application: Application) : AndroidViewModel(application
 
     override fun onCleared() {
         super.onCleared()
+        stopCloudMultiplayerStreams()
+    }
+
+    fun setAppForeground(inForeground: Boolean) {
+        if (isAppInForeground == inForeground) return
+        isAppInForeground = inForeground
+        if (inForeground) {
+            if (_sessionState.value.initialized && Firebase.auth.currentUser != null) {
+                startCloudMultiplayerStreams()
+                // Re-attach chat listener for active cloud match or open direct chat
+                _sessionState.value.activeCloudMatch?.let { observeSharedChatFor(it.match.id) }
+                _sessionState.value.postMatchChatTarget?.let { target ->
+                    if (target.matchId.startsWith("dm_") || target.matchId.startsWith("m_")) {
+                        observeSharedChatFor(target.matchId)
+                    }
+                }
+            }
+        } else {
+            stopCloudMultiplayerStreams()
+        }
+    }
+
+    private fun stopCloudMultiplayerStreams() {
         heartbeatJob?.cancel()
+        heartbeatJob = null
         presenceJob?.cancel()
+        presenceJob = null
         cloudLobbiesJob?.cancel()
+        cloudLobbiesJob = null
         sharedChatJobs.values.forEach { it.cancel() }
         sharedChatJobs.clear()
     }
 
     private fun startCloudMultiplayerStreams() {
-        if (Firebase.auth.currentUser == null) return
+        if (!isAppInForeground || Firebase.auth.currentUser == null) return
         if (presenceJob == null || presenceJob?.isActive != true) {
             presenceJob = viewModelScope.launch {
                 cloudMultiplayer.observeOnlinePlayers().collect { players ->
@@ -552,8 +586,18 @@ class ScrimHubViewModel(application: Application) : AndroidViewModel(application
 
                     _sessionState.update { state ->
                         val activeCloud = state.activeCloudMatch
+                        val activeLobbyId = activeCloud?.match?.lobbyId
+                        val stillPresent = activeLobbyId != null && lobbies.any { it.id == activeLobbyId }
+                        if (stillPresent) {
+                            confirmedActiveCloudLobbyId = activeLobbyId
+                        }
                         val shouldCloseActive = activeCloud != null &&
-                            lobbies.firstOrNull { it.id == activeCloud.match.lobbyId }?.status == "closed"
+                            confirmedActiveCloudLobbyId == activeLobbyId &&
+                            !stillPresent
+                        if (shouldCloseActive) {
+                            confirmedActiveCloudLobbyId = null
+                            stopSharedChatFor(activeCloud.match.id)
+                        }
                         state.copy(
                             cloudLobbies = lobbies,
                             activeCloudMatch = if (shouldCloseActive) null else activeCloud,
@@ -585,18 +629,28 @@ class ScrimHubViewModel(application: Application) : AndroidViewModel(application
         }
         if (heartbeatJob == null || heartbeatJob?.isActive != true) {
             heartbeatJob = viewModelScope.launch {
-                while (Firebase.auth.currentUser != null) {
-                    if (_sessionState.value.onboarded) {
+                while (isAppInForeground && Firebase.auth.currentUser != null) {
+                    val now = System.currentTimeMillis()
+                    if (_sessionState.value.onboarded && (now - lastHeartbeatSentMillis) >= HEARTBEAT_MIN_GAP_MS) {
                         val res = cloudMultiplayer.sendPresenceHeartbeat()
-                        if (res.isFailure) {
+                        if (res.isSuccess) {
+                            lastHeartbeatSentMillis = now
+                        } else {
                             // If public_profiles doc doesn't exist yet, create it silently.
                             syncProfileToCloud(silent = true)
+                            lastHeartbeatSentMillis = now
                         }
                     }
-                    delay(60_000L)
+                    val remainingWait = (HEARTBEAT_INTERVAL_MS - (System.currentTimeMillis() - lastHeartbeatSentMillis))
+                        .coerceIn(15_000L, HEARTBEAT_INTERVAL_MS)
+                    delay(remainingWait)
                 }
             }
         }
+    }
+
+    private fun stopSharedChatFor(chatId: String) {
+        sharedChatJobs.remove(chatId)?.cancel()
     }
 
     private fun openHostCloudMatch(lobby: CloudLobbyRecord, myUid: String) {
@@ -1666,6 +1720,7 @@ class ScrimHubViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun closePostMatchChat() {
+        _sessionState.value.postMatchChatTarget?.let { stopSharedChatFor(it.matchId) }
         _sessionState.update { it.copy(postMatchChatTarget = null) }
     }
 
@@ -1865,6 +1920,8 @@ class ScrimHubViewModel(application: Application) : AndroidViewModel(application
     fun leaveActiveMatch() {
         val cloudActive = _sessionState.value.activeCloudMatch
         if (cloudActive != null) {
+            stopSharedChatFor(cloudActive.match.id)
+            confirmedActiveCloudLobbyId = null
             viewModelScope.launch {
                 cloudMultiplayer.closeCloudLobby(cloudActive.match.lobbyId)
                 _sessionState.update {
@@ -1934,6 +1991,8 @@ class ScrimHubViewModel(application: Application) : AndroidViewModel(application
     ) {
         val cloudActive = _sessionState.value.activeCloudMatch
         if (cloudActive != null) {
+            stopSharedChatFor(cloudActive.match.id)
+            confirmedActiveCloudLobbyId = null
             viewModelScope.launch {
                 cloudMultiplayer.closeCloudLobby(cloudActive.match.lobbyId)
                 val status = if (myClaim.inverse() == simulatedOpponentClaim) MatchStatus.VERIFIED else MatchStatus.DISPUTED

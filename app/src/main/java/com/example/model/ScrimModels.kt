@@ -392,7 +392,16 @@ data class SubmitRatingOutcome(
     val format: MatchFormat = MatchFormat.SINGLE
 )
 
-val SUPPORTED_REGIONS = listOf("Abuja", "Lagos", "Port Harcourt", "London", "Other")
+val SUPPORTED_REGIONS = listOf(
+    "Abuja",
+    "Lagos",
+    "Port Harcourt",
+    "South-South",
+    "East (NG)",
+    "Ghana",
+    "London",
+    "Other"
+)
 
 val QUICK_CHAT_PRESETS = listOf(
     "I'm in the room",

@@ -9,6 +9,7 @@ import com.example.model.PlayerProfile
 import com.example.model.Playstyle
 import com.example.model.generatePlayerCode
 import com.google.firebase.Firebase
+import com.google.firebase.Timestamp
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
@@ -22,6 +23,7 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import java.util.Date
 import java.util.UUID
 
 data class CloudPresencePlayer(
@@ -32,7 +34,7 @@ data class CloudPresencePlayer(
         (nowMillis - lastSeenMillis) <= ACTIVE_WINDOW_MILLIS
 
     companion object {
-        const val ACTIVE_WINDOW_MILLIS = 3 * 60_000L // 3 minutes
+        const val ACTIVE_WINDOW_MILLIS = 7 * 60_000L // 7 minutes (matches 3-min heartbeat)
     }
 }
 
@@ -91,9 +93,13 @@ class CloudMultiplayerRepository(private val db: FirebaseFirestore) {
     fun observeOnlinePlayers(): Flow<List<CloudPresencePlayer>> = flow {
         val uid = requireUid()
         val path = "public_profiles"
+        // Single-field server-side cutoff (auto-indexed, zero composite index needed)
+        // so closed/inactive accounts never consume read quota as installs grow.
+        val cutoff = Timestamp(Date(System.currentTimeMillis() - CloudPresencePlayer.ACTIVE_WINDOW_MILLIS))
         emitAll(
             db.collection(path)
-                .limit(100)
+                .whereGreaterThanOrEqualTo("updatedAt", cutoff)
+                .limit(250)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.documents.mapNotNull { doc -> docToPresencePlayer(doc) }
@@ -115,9 +121,12 @@ class CloudMultiplayerRepository(private val db: FirebaseFirestore) {
     fun observeCloudLobbies(): Flow<List<CloudLobbyRecord>> = flow {
         val uid = requireUid()
         val path = "lobbies"
+        // Only stream open or actively matched rooms so closed history never wastes reads
+        // or pushes fresh open rooms out of the limit window.
         emitAll(
             db.collection(path)
-                .limit(80)
+                .whereIn("status", listOf("open", "matched"))
+                .limit(120)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.documents
